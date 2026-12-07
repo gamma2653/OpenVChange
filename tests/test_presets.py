@@ -74,6 +74,12 @@ def test_load_refuses_a_binary_file(tmp_path):
         presets.load(path)
 
 
+def test_load_accepts_a_file_with_a_byte_order_mark(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"gain": 4}')
+    assert presets.load(path) == {"gain": 4}
+
+
 def test_load_refuses_an_empty_file(tmp_path):
     path = tmp_path / "p.json"
     path.write_text("")

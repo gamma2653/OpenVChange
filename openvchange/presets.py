@@ -116,7 +116,8 @@ def describe(raw: object) -> str:
 def load(path: str | Path) -> object:
     """Read a preset file. Raises PresetError if it cannot be read or is not JSON."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        # utf-8-sig also accepts a byte-order mark, which some Windows editors add
+        text = Path(path).read_text(encoding="utf-8-sig")
     except OSError as e:
         raise PresetError(f"the file could not be read ({reason(e)})") from e
     except UnicodeDecodeError as e:
