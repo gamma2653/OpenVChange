@@ -34,6 +34,12 @@ def test_damaged_file_is_reported(tmp_path, content):
         settings.load(path)
 
 
+def test_file_with_a_byte_order_mark_loads(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"preset": {"gain": 2}}')
+    assert settings.load(path) == {"preset": {"gain": 2}}
+
+
 def test_failed_save_keeps_the_previous_settings(tmp_path, monkeypatch):
     path = tmp_path / "settings.json"
     settings.save(path, {"preset": {"gain": 1}})
