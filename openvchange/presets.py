@@ -130,10 +130,22 @@ def load(path: str | Path) -> object:
 
 
 def save(path: str | Path, preset: Mapping[str, Value]) -> None:
-    """Write a preset file. Raises PresetError if it cannot be written."""
+    """Write a preset file. Raises PresetError if it cannot be written.
+
+    The file is written under another name and then moved into place, so a failure half
+    way through (a full disk, a file another program holds open) leaves a preset that was
+    already there intact.
+    """
+    path = Path(path)
+    partial = path.with_name(path.name + ".part")
     try:
-        Path(path).write_text(json.dumps(dict(preset), indent=2) + "\n", encoding="utf-8")
+        partial.write_text(json.dumps(dict(preset), indent=2) + "\n", encoding="utf-8")
+        partial.replace(path)
     except OSError as e:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise PresetError(f"the file could not be written ({reason(e)})") from e
 
 
