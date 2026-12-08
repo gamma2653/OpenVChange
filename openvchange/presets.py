@@ -8,6 +8,7 @@ apply.
 
 from __future__ import annotations
 
+import codecs
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -116,10 +117,11 @@ def describe(raw: object) -> str:
 def load(path: str | Path) -> object:
     """Read a preset file. Raises PresetError if it cannot be read or is not JSON."""
     try:
-        # utf-8-sig also accepts a byte-order mark, which some Windows editors add
-        text = Path(path).read_text(encoding="utf-8-sig")
+        data = Path(path).read_bytes()
     except OSError as e:
         raise PresetError(f"the file could not be read ({reason(e)})") from e
+    try:
+        text = decode(data)
     except UnicodeDecodeError as e:
         raise PresetError("the file is not a text file") from e
 
@@ -127,6 +129,19 @@ def load(path: str | Path) -> object:
         return json.loads(text)
     except json.JSONDecodeError as e:
         raise PresetError(f"the file is not valid JSON (line {e.lineno})") from e
+
+
+def decode(data: bytes) -> str:
+    """The text of a preset file.
+
+    UTF-8, with or without the byte-order mark some Windows editors add, or UTF-16 if the
+    file begins with a UTF-16 byte-order mark. Windows PowerShell 5 writes UTF-16 with
+    `>` and `Out-File`, and so does Notepad when "Unicode" is chosen. UTF-16 without a
+    mark is not guessed at. Raises UnicodeDecodeError.
+    """
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig")
 
 
 def save(path: str | Path, preset: Mapping[str, Value]) -> None:
