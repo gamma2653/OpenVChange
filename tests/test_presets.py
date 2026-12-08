@@ -1,5 +1,6 @@
 """Checking, reading, and writing presets, without a window."""
 
+import codecs
 import json
 
 import pytest
@@ -78,6 +79,25 @@ def test_load_accepts_a_file_with_a_byte_order_mark(tmp_path):
     path = tmp_path / "p.json"
     path.write_bytes(b"\xef\xbb\xbf" + b'{"gain": 4}')
     assert presets.load(path) == {"gain": 4}
+
+
+@pytest.mark.parametrize(
+    "bom, encoding",
+    [(codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")],
+    ids=["little-endian", "big-endian"],
+)
+def test_load_accepts_a_utf16_file(tmp_path, bom, encoding):
+    # What Windows PowerShell 5 writes with > or Out-File, and Notepad as "Unicode"
+    path = tmp_path / "p.json"
+    path.write_bytes(bom + '{"gain": -4, "enabled": true}\r\n'.encode(encoding))
+    assert presets.load(path) == {"gain": -4, "enabled": True}
+
+
+def test_load_refuses_a_utf16_file_cut_short(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_bytes(codecs.BOM_UTF16_LE + '{"gain": 4}'.encode("utf-16-le")[:-1])
+    with pytest.raises(PresetError, match="not a text file"):
+        presets.load(path)
 
 
 def test_load_refuses_an_empty_file(tmp_path):
