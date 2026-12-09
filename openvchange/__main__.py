@@ -2,6 +2,7 @@
 
 import logging
 import sys
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -161,7 +162,7 @@ class MainWindow(QMainWindow):
         panel.controls_changed.connect(self.on_controls_changed)
         panel.show_all_toggled.connect(self.set_show_all_devices)
         panel.refresh_requested.connect(self.on_refresh_devices)
-        panel.shortcut_owner = lambda sequence: self.shortcut_owner(sequence, panel)
+        panel.shortcut_owner = self.shortcut_owner_for(panel)
         panel.populate_devices(self.devices(), self.show_all_devices)
         self.routes.append(panel)
         self.tabs.addTab(panel, "")
@@ -204,6 +205,24 @@ class MainWindow(QMainWindow):
 
     def on_route_shown(self, index):
         self.show_matching_builtin_preset()
+
+    def shortcut_owner_for(self, panel):
+        """What a panel calls to learn which other route uses a shortcut.
+
+        It holds the window and the panel weakly. A reference from the panel back to the
+        window would put the window in a reference cycle, which only Python's garbage
+        collector frees: whenever it next runs, which may be while Qt is delivering an
+        event to that very window. Without one, a closed window is freed as soon as
+        nothing refers to it.
+        """
+        window = weakref.ref(self)
+        asking = weakref.ref(panel)
+
+        def owner(sequence):
+            found = window()
+            return found.shortcut_owner(sequence, asking()) if found is not None else None
+
+        return owner
 
     def shortcut_owner(self, sequence, asking):
         """Which other route uses a shortcut, by name, or None."""
