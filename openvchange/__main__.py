@@ -373,10 +373,10 @@ class MainWindow(QMainWindow):
             return
         try:
             name = presets.library_name(text)
+            existing = presets.library_file(self.library_path, name)
         except presets.PresetError as e:
             self.status_label.setText(f"Status: Could not save preset: {e}")
             return
-        existing = presets.library_file(self.library_path, name)
         if existing is not None:
             name = existing.stem.strip()
             question = f'Replace your preset "{name}" with the settings of the route shown?'

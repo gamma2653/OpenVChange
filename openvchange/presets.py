@@ -187,9 +187,10 @@ LONGEST_NAME = 60
 # A preset file is about a kilobyte. A file far larger than that is not one, and is not
 # read every time the list opens.
 LARGEST_FILE = 64 * 1024
-# What Windows does not allow in a file name, and the names it keeps for devices.
+# What Windows does not allow in a file name, and the names it keeps for devices, which it
+# keeps whatever extension follows them. Superscript digits count as port numbers too.
 FORBIDDEN = '<>:"/\\|?*'
-RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
+RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789┬╣┬▓┬│")}
 
 
 @dataclass(frozen=True)
@@ -270,20 +271,31 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
 
 
 def library_files(folder: str | Path, name: str) -> list[Path]:
-    """The files of the library that hold a preset of this name, whatever the case of its letters."""
+    """The files of the library that hold a preset of this name, whatever the case of its letters.
+
+    A folder that does not exist holds none. Raises PresetError if the folder cannot be
+    read: such a file may then be there, and it must not be replaced without asking.
+    """
+    folder = Path(folder)
     wanted = name.casefold()
     try:
         return sorted(
             path
-            for path in Path(folder).iterdir()
+            for path in folder.iterdir()
             if path.suffix.lower() == SUFFIX and path.stem.strip().casefold() == wanted
         )
-    except OSError:
-        return []
+    except OSError as e:
+        # As in library(): look, since which error a missing folder gives differs.
+        if not os.path.exists(folder):
+            return []
+        raise PresetError(f"the presets folder could not be read ({reason(e)})") from e
 
 
 def library_file(folder: str | Path, name: str) -> Path | None:
-    """The file of the library preset with this name, whatever the case of its letters, or None."""
+    """The file of the library preset with this name, whatever the case of its letters, or None.
+
+    Raises PresetError if the folder cannot be read.
+    """
     found = library_files(folder, name)
     return found[0] if found else None
 

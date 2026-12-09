@@ -28,6 +28,18 @@ def files(folder):
     return sorted(path.name for path in folder.iterdir())
 
 
+def unlistable(monkeypatch, folder):
+    """Make one folder refuse to be listed, as a folder the user may not read does."""
+    listing = type(folder).iterdir
+
+    def iterdir(path):
+        if path == folder:
+            raise PermissionError(13, "Permission denied")
+        return listing(path)
+
+    monkeypatch.setattr(type(folder), "iterdir", iterdir)
+
+
 # --- the folder ----------------------------------------------------------------
 
 
@@ -104,6 +116,12 @@ def test_a_folder_that_is_a_file_is_reported(tmp_path):
     assert skipped[0].startswith("the folder could not be read (")
 
 
+def test_a_folder_that_cannot_be_listed_is_reported(tmp_path, monkeypatch):
+    write(tmp_path, "Mine.json", MINE)
+    unlistable(monkeypatch, tmp_path)
+    assert presets.library(tmp_path, FIELDS) == ([], ["the folder could not be read (permission denied)"])
+
+
 @pytest.mark.parametrize(
     ("text", "name"), [("Robot", "Robot"), ("  Deep & dark  ", "Deep & dark"), ("v1.2 final", "v1.2 final")]
 )
@@ -123,6 +141,10 @@ def test_names_a_preset_can_have(text, name):
         ("the end.", "a preset name cannot end with a full stop"),
         ("con", 'Windows does not allow "con" as a file name'),
         ("COM1.old", 'Windows does not allow "COM1.old" as a file name'),
+        ("COM0", 'Windows does not allow "COM0" as a file name'),
+        ("LPT0", 'Windows does not allow "LPT0" as a file name'),
+        ("com┬▓", 'Windows does not allow "com┬▓" as a file name'),
+        ("LPT┬│.txt", 'Windows does not allow "LPT┬│.txt" as a file name'),
         ("neutral", '"neutral" is the name of a built-in preset'),
     ],
 )
@@ -144,6 +166,26 @@ def test_saving_under_a_name_in_use_replaces_that_file(tmp_path):
     assert path.name == "Deep.json"
     assert files(tmp_path) == ["Deep.json"]
     assert presets.load(path) == {"gain": 2}
+
+
+def test_a_missing_folder_holds_no_preset_file(tmp_path):
+    assert presets.library_file(tmp_path / "nothing", "Mine") is None
+
+
+def test_a_folder_that_cannot_be_listed_has_nothing_replaced(tmp_path, monkeypatch):
+    write(tmp_path, "Deep.json", {"gain": 1})
+    mine = write(tmp_path, "Mine.json", MINE)
+    unlistable(monkeypatch, tmp_path)
+    problem = re.escape("the presets folder could not be read (permission denied)")
+
+    with pytest.raises(PresetError, match=problem):
+        presets.save_to_library(tmp_path, "deep", {"gain": 2})
+    with pytest.raises(PresetError, match=problem):
+        presets.rename(mine, "Deep")
+
+    monkeypatch.undo()
+    assert files(tmp_path) == ["Deep.json", "Mine.json"]
+    assert presets.load(tmp_path / "Deep.json") == {"gain": 1}
 
 
 def test_a_folder_that_cannot_be_made_is_reported(tmp_path):
@@ -418,6 +460,34 @@ def test_a_name_that_cannot_be_used_is_refused(window, folder, monkeypatch):
     window.on_save_to_library()
     assert window.status_label.text() == 'Status: Could not save preset: "Neutral" is the name of a built-in preset'
     assert files(folder) == ["Mine.json", "Other.json"]
+
+
+def test_saving_when_the_folder_cannot_be_listed_replaces_nothing(window, folder, monkeypatch):
+    type_name(monkeypatch, "mine")
+    asked = reply(monkeypatch, yes=True)
+    unlistable(monkeypatch, folder)
+    window.route.gain_slider.setValue(1)
+
+    window.on_save_to_library()
+
+    assert asked == []
+    assert window.status_label.text() == (
+        "Status: Could not save preset: the presets folder could not be read (permission denied)"
+    )
+    monkeypatch.undo()
+    assert files(folder) == ["Mine.json", "Other.json"]
+    assert presets.load(folder / "Mine.json") == MINE
+
+
+def test_a_folder_that_cannot_be_listed_is_reported_when_the_list_opens(window, folder, monkeypatch):
+    unlistable(monkeypatch, folder)
+
+    window.on_preset_list_opening()
+
+    assert names(window) == list(BUILT_IN)
+    assert window.status_label.text() == (
+        "Status: Left out of the preset list: the folder could not be read (permission denied)"
+    )
 
 
 def test_cancelling_the_name_saves_nothing(window, folder, monkeypatch):
