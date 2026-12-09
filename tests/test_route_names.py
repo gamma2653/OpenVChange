@@ -5,7 +5,9 @@ import json
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QInputDialog
 
+from openvchange import settings
 from openvchange.__main__ import ROUTE_NAME_MAX, MainWindow, clean_route_name
+from tests.fakes import WASAPI, device
 
 
 def tab_titles(window) -> list[str]:
@@ -113,6 +115,68 @@ def test_names_are_kept_on_one_line_and_short():
     assert clean_route_name("x" * 100) == "x" * ROUTE_NAME_MAX
     assert clean_route_name("") == ""
     assert clean_route_name(None) == ""
+
+
+def test_an_ampersand_in_a_name_is_shown_and_not_taken_for_a_shortcut(qapp):
+    w = MainWindow()
+    w.routes[0].set_shortcut(keys("Ctrl+Alt+1"))
+    w.rename_route(0, "Rock & Roll")
+    w.add_route()
+
+    # Qt shows "&&" as one "&"; a single one would underline the next letter.
+    assert tab_titles(w) == ["Rock && Roll", "Route 2"]
+    assert w.route_title(0) == "Rock & Roll"
+
+    w.route.hotkey_edit.setKeySequence(keys("Ctrl+Alt+1"))
+    w.route.hotkey_edit.editingFinished.emit()
+
+    assert w.status_label.text() == 'Status: Ctrl+Alt+1 cannot be used: route "Rock & Roll" already uses it'
+    w.close()
+
+
+def test_start_names_the_route_that_lacks_a_device_by_its_name(qapp, fake_pyaudio):
+    w = MainWindow()
+    w.rename_route(0, "Discord")
+    fake_pyaudio.devices = [device("Microphone", WASAPI, inputs=1, outputs=0)]
+    w.on_refresh_devices()
+
+    w.on_start()
+
+    assert w.status_label.text() == 'Status: Please select both devices for route "Discord"'
+    assert not w.audio_processor.running
+    w.close()
+
+
+def test_a_missing_device_is_reported_by_the_name_of_its_route(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(
+        json.dumps({"routes": [{}, {"name": "Monitor", "input_device": "Windows WASAPI: Nothing like it"}]})
+    )
+
+    w = MainWindow()
+
+    assert w.status_label.text() == (
+        'Status: Stopped (the input device of route "Monitor" used last time was not found)'
+    )
+    w.close()
+
+
+def test_a_name_from_the_file_is_cleaned(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    long = "y" * 100
+    settings_path.write_text(json.dumps({"routes": [{"name": "  Voice\n chat "}, {"name": long}]}))
+
+    w = MainWindow()
+
+    assert tab_titles(w) == ["Voice chat", "y" * ROUTE_NAME_MAX]
+    w.close()
+
+
+def test_routes_without_a_name_are_unnamed():
+    assert settings.routes({"input_device": "Windows WASAPI: Microphone"})[0]["name"] == ""
+    assert settings.routes({"routes": [{"name": None}, {}]})[0]["name"] == ""
+    assert settings.routes({"routes": [{}]})[0]["name"] == ""
+    assert settings.routes({"routes": [{"name": "Discord"}]})[0]["name"] == "Discord"
 
 
 def test_every_tab_says_it_can_be_renamed(qapp):

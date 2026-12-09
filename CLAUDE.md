@@ -61,7 +61,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 
 **`openvchange/__main__.py`** - GUI layer using PySide6/Qt
 - `MainWindow`: a tab per route (`self.tabs`, one `RoutePanel` each, in `self.routes`, in the order of `AudioProcessor.routes`), and what applies to all routes: Start/Stop/Reset, the preset list and buttons, which act on the route whose tab is shown (`self.route`), and the status line
-- A route may have a name (`panel.route_name`, empty for none), set by double-clicking its tab (`rename_route()`; `clean_route_name()` keeps it on one line and at most `ROUTE_NAME_MAX` characters). Tabs show `route_title()` (the name or `Route N`), and messages refer to a route with `route_label()` (`route "Name"` or `route N`). A new route starts unnamed
+- A route may have a name (`panel.route_name`, empty for none), set by double-clicking its tab (`rename_route()`; `clean_route_name()` keeps it on one line and at most `ROUTE_NAME_MAX` characters). Tabs show `route_title()` (the name or `Route N`), and messages refer to a route with `route_label()` (`route "Name"` or `route N`). A new route starts unnamed. The tab text doubles every `&`, which Qt would otherwise take for a keyboard shortcut
 - Add Route, in the corner of the tab bar, adds a route like the one shown with an output no route uses yet. The cross on a tab removes its route; the last one keeps no cross. Both are locked while audio runs
 - Show all devices and Refresh are on every route's Main tab but are one setting and one action for all of them; the window handles both
 

@@ -170,7 +170,8 @@ class MainWindow(QMainWindow):
     def name_routes(self):
         """Name or number the tabs, and let only a route that is not the last be closed."""
         for index, panel in enumerate(self.routes):
-            self.tabs.setTabText(index, self.route_title(index))
+            # A single & would mark a keyboard shortcut on the tab, not show itself.
+            self.tabs.setTabText(index, self.route_title(index).replace("&", "&&"))
             self.tabs.setTabToolTip(index, "Double-click to rename this route")
             for side in (QTabBar.ButtonPosition.RightSide, QTabBar.ButtonPosition.LeftSide):
                 button = self.tabs.tabBar().tabButton(index, side)
@@ -199,7 +200,8 @@ class MainWindow(QMainWindow):
         name, ok = QInputDialog.getText(
             self,
             "Rename Route",
-            f"Name of {self.route_label(index)} (leave empty to number it):",
+            # By number: the name is in the field, and an & in a label marks a shortcut.
+            f"Name of route {index + 1} (leave empty to number it):",
             QLineEdit.EchoMode.Normal,
             self.routes[index].route_name,
         )
