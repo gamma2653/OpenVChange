@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import codecs
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from openvchange.builtin_presets import BUILT_IN
+from openvchange.builtin_presets import BUILT_IN, SESSION_DEFAULTS
 
 
 class PresetError(Exception):
@@ -229,16 +230,19 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
 
     A folder that does not exist is an empty library. A file is left out, with a note that
     names it and says why, if it cannot be read, is not a preset, holds a value of the
-    wrong type or nothing this version knows, or has a name a preset cannot have. Nothing
+    wrong type or nothing this version knows, holds only session settings (master switch,
+    buffer size, pitch voices), which never show it as in use, or has a name a preset
+    cannot have. Nothing
     in the folder raises. Values out of range are brought into range here without a note;
     the note is given when the preset is chosen and its file is read again.
     """
     folder = Path(folder)
     try:
         paths = [path for path in folder.iterdir() if path.suffix.lower() == SUFFIX]
-    except FileNotFoundError:
-        return [], []
     except OSError as e:
+        # Which error a missing folder gives differs between systems, so look instead.
+        if not os.path.exists(folder):
+            return [], []
         return [], [f"the folder could not be read ({reason(e)})"]
 
     entries: list[Entry] = []
@@ -253,6 +257,8 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
             values, _ = check(load(path), fields)
             if not values:
                 raise PresetError("the file holds no setting this version knows")
+            if set(values) <= set(SESSION_DEFAULTS):
+                raise PresetError("the file holds no effect setting, only Enable Effects, buffer size or pitch voices")
         except PresetError as e:
             skipped.append(f"{path.name}: {e}")
             continue
@@ -308,6 +314,9 @@ def rename(path: str | Path, name: str) -> Path:
     if others:
         raise PresetError(f'there is already a preset named "{others[0].stem.strip()}"')
     target = path.with_name(f"{name}{SUFFIX}")
+    # By name, not by path: on Windows paths that differ only in case are equal.
+    if target.name == path.name:
+        return path
     try:
         path.rename(target)
     except OSError as e:

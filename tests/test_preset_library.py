@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 from openvchange import presets
 from openvchange.__main__ import MainWindow
-from openvchange.builtin_presets import BUILT_IN
-from openvchange.presets import Number, PresetError, Toggle
+from openvchange.builtin_presets import BUILT_IN, SESSION_DEFAULTS
+from openvchange.presets import Choice, Number, PresetError, Toggle
 from openvchange.widgets import PresetList
 
 FIELDS = {"enabled": Toggle(), "gain": Number(-100, 100), "pitch": Number(-120, 120)}
@@ -68,6 +68,19 @@ def test_files_that_are_not_presets_are_left_out_and_named(tmp_path):
         "list.json: the file does not contain a preset",
         'Neutral.json: "Neutral" is the name of a built-in preset',
         "wrong.json: 'gain' must be a whole number, not the text \"loud\"",
+    ]
+
+
+def test_a_file_with_only_session_settings_is_left_out(tmp_path):
+    fields = {**FIELDS, "effects_enabled": Toggle(), "buffer_size": Choice((512, 1024))}
+    write(tmp_path, "session.json", {"effects_enabled": False, "buffer_size": 512})
+    write(tmp_path, "both.json", {"gain": 2, "buffer_size": 512})
+
+    entries, skipped = presets.library(tmp_path, fields)
+
+    assert [entry.name for entry in entries] == ["both"]
+    assert skipped == [
+        "session.json: the file holds no effect setting, only Enable Effects, buffer size or pitch voices"
     ]
 
 
@@ -149,6 +162,12 @@ def test_rename(tmp_path):
 def test_rename_can_change_only_the_case(tmp_path):
     path = write(tmp_path, "mine.json", MINE)
     presets.rename(path, "Mine")
+    assert files(tmp_path) == ["Mine.json"]
+
+
+def test_rename_to_the_same_name_changes_nothing(tmp_path):
+    path = write(tmp_path, "Mine.json", MINE)
+    assert presets.rename(path, "Mine") == path
     assert files(tmp_path) == ["Mine.json"]
 
 
@@ -352,9 +371,24 @@ def test_save_to_your_presets(window, folder, monkeypatch):
     window.on_save_to_library()
 
     assert offered == [""]
-    assert json.loads((folder / "Robot.json").read_text(encoding="utf-8")) == window.route.get_preset()
+    effects = {name: value for name, value in window.route.get_preset().items() if name not in SESSION_DEFAULTS}
+    assert json.loads((folder / "Robot.json").read_text(encoding="utf-8")) == effects
     assert window.preset_combo.currentText() == "Robot"
     assert window.status_label.text() == "Status: Preset saved: Robot"
+
+
+def test_your_saved_preset_leaves_the_session_settings_alone(window, monkeypatch):
+    type_name(monkeypatch, "Robot")
+    window.route.gain_slider.setValue(7)
+    window.route.effects_checkbox.setChecked(False)
+    window.on_save_to_library()
+    window.route.effects_checkbox.setChecked(True)
+    window.route.gain_slider.setValue(0)
+
+    choose(window, "Robot")
+
+    assert window.route.gain_slider.value() == 7
+    assert window.route.effects_checkbox.isChecked()
 
 
 def test_saving_again_offers_the_name_of_your_preset_and_asks_before_replacing(window, folder, monkeypatch):

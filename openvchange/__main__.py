@@ -8,7 +8,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -362,7 +361,11 @@ class MainWindow(QMainWindow):
         self.manage_preset_button.setEnabled(self.library_entry(self.preset_combo.currentIndex()) is not None)
 
     def on_save_to_library(self):
-        """Save the settings of the route shown among the user's presets, under a name."""
+        """Save the settings of the route shown among the user's presets, under a name.
+
+        Like a built-in preset, it holds the effects only: choosing it later leaves the
+        session settings (master switch, buffer size, pitch voices) as they are.
+        """
         shown = self.library_entry(self.preset_combo.currentIndex())
         offered = shown.name if shown else self.last_library_name
         text, ok = QInputDialog.getText(self, "Save to My Presets", "Name:", QLineEdit.EchoMode.Normal, offered)
@@ -379,8 +382,9 @@ class MainWindow(QMainWindow):
             question = f'Replace your preset "{name}" with the settings of the route shown?'
             if not self.confirm("Replace Preset", question):
                 return
+        effects = {key: value for key, value in self.route.get_preset().items() if key not in SESSION_DEFAULTS}
         try:
-            presets.save_to_library(self.library_path, name, self.route.get_preset())
+            presets.save_to_library(self.library_path, name, effects)
         except presets.PresetError as e:
             self.status_label.setText(f"Status: Could not save preset: {e}")
             return
