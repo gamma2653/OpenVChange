@@ -2,6 +2,7 @@
 
 import json
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QInputDialog
 
@@ -131,6 +132,20 @@ def test_an_ampersand_in_a_name_is_shown_and_not_taken_for_a_shortcut(qapp):
     w.route.hotkey_edit.editingFinished.emit()
 
     assert w.status_label.text() == 'Status: Ctrl+Alt+1 cannot be used: route "Rock & Roll" already uses it'
+    w.close()
+
+
+def test_a_name_that_looks_like_markup_is_shown_as_typed(qapp):
+    w = MainWindow()
+    w.routes[0].set_shortcut(keys("Ctrl+Alt+1"))
+    w.rename_route(0, "A<b>B</b>")
+    w.add_route()
+
+    w.route.hotkey_edit.setKeySequence(keys("Ctrl+Alt+1"))
+    w.route.hotkey_edit.editingFinished.emit()
+
+    assert w.status_label.text() == 'Status: Ctrl+Alt+1 cannot be used: route "A<b>B</b>" already uses it'
+    assert w.status_label.textFormat() == Qt.TextFormat.PlainText
     w.close()
 
 

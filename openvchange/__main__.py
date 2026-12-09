@@ -119,6 +119,8 @@ class MainWindow(QMainWindow):
 
         # Status label
         self.status_label = QLabel("Status: Stopped")
+        # Messages can hold a route's name, which is the user's text and never markup.
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status_label)
 
     # --- routes --------------------------------------------------------------------

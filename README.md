@@ -56,7 +56,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - Level meters for input and output, on a decibel scale, with a marker for the highest recent peak and a light that shows clipping
 - **Enable Effects** switches the whole chain of a route off and passes its input through untouched
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**; each route can have one. Windows only
-- The routes, with their devices, settings, and shortcuts, are remembered between launches
+- The routes, with their names, devices, settings, and shortcuts, are remembered between launches
 - Problems are shown in the status line: a device that could not be opened, a preset that could not be read, a shortcut that is already taken
 
 ## Recommended Setup: VB-Audio Virtual Cable
