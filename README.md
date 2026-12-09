@@ -41,6 +41,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - Several inputs to one output: two routes with the same output. They are mixed, and the mix is kept below full scale
 - Devices with more than one channel can be used a channel at a time, on the way in and on the way out. That is how the many inputs and outputs of a routing matrix such as [VB-Audio Matrix](https://vb-audio.com/Matrix/) are reached. **All** takes every channel of an input, mixed, and plays on every channel of an output
 - The preset list and the preset buttons act on the route whose tab is shown
+- Double-click the tab of a route to give it a name, such as *Discord* or *Headphones*. The tab and the messages about that route use it. Leave the name empty to go back to the number. Names can be changed at any time, also while audio is running
 - Routes cannot be added, removed, or rewired while audio is running
 
 ### Devices

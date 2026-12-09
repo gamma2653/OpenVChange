@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QPushButton,
     QTabBar,
@@ -26,6 +28,16 @@ from openvchange.hotkey import HotkeyError
 from openvchange.route_panel import DEVICE_IDENTITY_ROLE, RoutePanel
 
 logger = logging.getLogger(__name__)
+
+# Longer names would crowd the tab bar.
+ROUTE_NAME_MAX = 40
+
+
+def clean_route_name(text):
+    """A route name on one line, without surrounding spaces, and not too long. Empty means none."""
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.split())[:ROUTE_NAME_MAX].strip()
 
 
 class MainWindow(QMainWindow):
@@ -61,6 +73,7 @@ class MainWindow(QMainWindow):
         self.tabs.setTabsClosable(True)
         self.tabs.tabCloseRequested.connect(self.remove_route)
         self.tabs.currentChanged.connect(self.on_route_shown)
+        self.tabs.tabBarDoubleClicked.connect(self.on_tab_double_clicked)
         self.add_route_button = QPushButton("Add Route")
         self.add_route_button.setToolTip("Another way through the app, starting as a copy of the route shown")
         self.add_route_button.clicked.connect(self.add_route)
@@ -124,6 +137,7 @@ class MainWindow(QMainWindow):
         panel.refresh_requested.connect(self.on_refresh_devices)
         panel.shortcut_owner = lambda sequence: self.shortcut_owner(sequence, panel)
         panel.populate_devices(self.devices(), self.show_all_devices)
+        panel.route_name = ""  # none: the route is known by its number
         self.routes.append(panel)
         self.tabs.addTab(panel, "")
         self.name_routes()
@@ -154,14 +168,43 @@ class MainWindow(QMainWindow):
         self.name_routes()
 
     def name_routes(self):
-        """Number the tabs, and let only a route that is not the last be closed."""
+        """Name or number the tabs, and let only a route that is not the last be closed."""
         for index, panel in enumerate(self.routes):
-            self.tabs.setTabText(index, f"Route {index + 1}")
+            self.tabs.setTabText(index, self.route_title(index))
+            self.tabs.setTabToolTip(index, "Double-click to rename this route")
             for side in (QTabBar.ButtonPosition.RightSide, QTabBar.ButtonPosition.LeftSide):
                 button = self.tabs.tabBar().tabButton(index, side)
                 if button is not None:
                     button.setVisible(len(self.routes) > 1)
                     button.setEnabled(not self.audio_processor.running)
+
+    def route_title(self, index):
+        """What the tab of a route says: its name, or its number."""
+        return self.routes[index].route_name or f"Route {index + 1}"
+
+    def route_label(self, index):
+        """How messages refer to a route: route \"Discord\", or route 2."""
+        name = self.routes[index].route_name
+        return f'route "{name}"' if name else f"route {index + 1}"
+
+    def rename_route(self, index, name):
+        """Give a route a name; an empty one gives it back its number."""
+        self.routes[index].route_name = clean_route_name(name)
+        self.name_routes()
+
+    def on_tab_double_clicked(self, index):
+        """Ask for a new name for the route whose tab was double-clicked."""
+        if not 0 <= index < len(self.routes):
+            return  # the empty part of the tab bar
+        name, ok = QInputDialog.getText(
+            self,
+            "Rename Route",
+            f"Name of {self.route_label(index)} (leave empty to number it):",
+            QLineEdit.EchoMode.Normal,
+            self.routes[index].route_name,
+        )
+        if ok:
+            self.rename_route(index, name)
 
     def on_route_shown(self, index):
         self.show_matching_builtin_preset()
@@ -170,7 +213,7 @@ class MainWindow(QMainWindow):
         """Which other route uses a shortcut, by name, or None."""
         for index, panel in enumerate(self.routes):
             if panel is not asking and panel.hotkey.sequence == sequence:
-                return f"route {index + 1}"
+                return self.route_label(index)
         return None
 
     # --- devices -------------------------------------------------------------------
@@ -269,7 +312,7 @@ class MainWindow(QMainWindow):
         """Start audio processing."""
         for index, panel in enumerate(self.routes):
             if not panel.apply_devices():
-                self.status_label.setText(f"Status: Please select both devices for route {index + 1}")
+                self.status_label.setText(f"Status: Please select both devices for {self.route_label(index)}")
                 return
             panel.apply_stream_settings()
         try:
@@ -334,8 +377,10 @@ class MainWindow(QMainWindow):
         notes = []
         missing = []
         for number, (panel, route, (values, route_notes)) in enumerate(zip(self.routes, routes, checked), start=1):
-            of_route = f" of route {number}" if several else ""
-            notes += [f"route {number}: {note}" if several else note for note in route_notes]
+            panel.route_name = clean_route_name(route["name"])
+            label = self.route_label(number - 1)
+            of_route = f" of {label}" if several else ""
+            notes += [f"{label}: {note}" if several else note for note in route_notes]
             panel.apply_preset(values)
             for side, picker in (("input", panel.input), ("output", panel.output)):
                 if not picker.restore(route[f"{side}_device"], route[f"{side}_channel"]):
@@ -347,6 +392,7 @@ class MainWindow(QMainWindow):
                     panel.set_shortcut(wanted)
                 except HotkeyError as e:
                     notes.append(f"the shortcut {shortcut}{of_route} cannot be used: {e}")
+        self.name_routes()
         if missing:
             notes.append(f"{' and '.join(missing)} used last time was not found")
         selected = saved.get("selected_route")
@@ -360,6 +406,7 @@ class MainWindow(QMainWindow):
         """Remember the routes and their settings for the next session."""
         routes = [
             {
+                "name": panel.route_name,
                 "input_device": panel.input.identity(),
                 "input_channel": panel.input.channel.currentData(),
                 "output_device": panel.output.identity(),
