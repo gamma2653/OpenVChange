@@ -1,5 +1,6 @@
 """Main entry point for OpenVChange audio routing application."""
 
+import html
 import logging
 import sys
 
@@ -38,6 +39,15 @@ def clean_route_name(text):
     if not isinstance(text, str):
         return ""
     return " ".join(text.split())[:ROUTE_NAME_MAX].strip()
+
+
+def plain_tooltip(text):
+    """Tooltip text that shows exactly as given.
+
+    Unlike a label, a tooltip has no text format: Qt guesses, and takes text such as a route
+    named A<b>B</b> for markup. Escaped and marked as rich text, it is always shown as typed.
+    """
+    return f"<qt>{html.escape(text)}</qt>"
 
 
 class MainWindow(QMainWindow):
@@ -404,7 +414,8 @@ class MainWindow(QMainWindow):
         if notes:
             status = f"Status: Stopped ({'; '.join(notes)})"
             self.status_label.setText(status)
-            self.status_label.setToolTip(status)
+            # The notes can name a route, and a name is the user's text.
+            self.status_label.setToolTip(plain_tooltip(status))
 
     def save_settings(self):
         """Remember the routes and their settings for the next session."""

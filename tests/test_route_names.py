@@ -3,7 +3,7 @@
 import json
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QKeySequence, QTextDocument
 from PySide6.QtWidgets import QInputDialog
 
 from openvchange import settings
@@ -146,6 +146,22 @@ def test_a_name_that_looks_like_markup_is_shown_as_typed(qapp):
 
     assert w.status_label.text() == 'Status: Ctrl+Alt+1 cannot be used: route "A<b>B</b>" already uses it'
     assert w.status_label.textFormat() == Qt.TextFormat.PlainText
+    w.close()
+
+
+def test_a_name_that_looks_like_markup_is_shown_as_typed_in_the_restore_tooltip(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    name = "A<b>B</b> & C"
+    settings_path.write_text(json.dumps({"routes": [{}, {"name": name, "preset": {"gain": 500}}]}))
+
+    w = MainWindow()
+
+    expected = f"Status: Stopped (route \"{name}\": 'gain' was changed from 500 to 100 to fit its range)"
+    assert w.status_label.text() == expected
+    # Read the tooltip as Qt reads it: as rich text.
+    shown = QTextDocument()
+    shown.setHtml(w.status_label.toolTip())
+    assert shown.toPlainText() == expected
     w.close()
 
 
