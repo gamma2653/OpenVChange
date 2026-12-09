@@ -123,7 +123,8 @@ def test_a_folder_that_cannot_be_listed_is_reported(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("text", "name"), [("Robot", "Robot"), ("  Deep & dark  ", "Deep & dark"), ("v1.2 final", "v1.2 final")]
+    ("text", "name"),
+    [("Robot", "Robot"), ("  Deep & dark  ", "Deep & dark"), ("v1.2 final", "v1.2 final"), ("COM10", "COM10")],
 )
 def test_names_a_preset_can_have(text, name):
     assert presets.library_name(text) == name
@@ -151,6 +152,15 @@ def test_names_a_preset_can_have(text, name):
 def test_names_a_preset_cannot_have(text, problem):
     with pytest.raises(PresetError, match=re.escape(problem)):
         presets.library_name(text)
+
+
+@pytest.mark.parametrize("port", ["COM", "lpt"])
+@pytest.mark.parametrize("digit", [*"0123456789", "┬╣", "┬▓", "┬│"])
+@pytest.mark.parametrize("extension", ["", ".txt", ".json"])
+def test_no_port_can_name_a_preset(port, digit, extension):
+    name = f"{port}{digit}{extension}"
+    with pytest.raises(PresetError, match=re.escape(f'Windows does not allow "{name}" as a file name')):
+        presets.library_name(name)
 
 
 def test_saving_into_the_library_makes_the_folder(tmp_path):

@@ -188,9 +188,16 @@ LONGEST_NAME = 60
 # read every time the list opens.
 LARGEST_FILE = 64 * 1024
 # What Windows does not allow in a file name, and the names it keeps for devices, which it
-# keeps whatever extension follows them. Superscript digits count as port numbers too.
+# keeps whatever extension follows them. Superscript digits (one, two, three) count as port
+# numbers too; they are written as escapes so that this file stays plain ASCII.
 FORBIDDEN = '<>:"/\\|?*'
-RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789┬╣┬▓┬│")}
+RESERVED = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789┬╣┬▓┬│"),
+}
 
 
 @dataclass(frozen=True)
