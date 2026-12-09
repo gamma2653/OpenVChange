@@ -31,8 +31,13 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 ### Presets
 
 - Eight built-in presets: Neutral, Clean voice, Radio announcer, Telephone, Deep voice, Giant, Higher voice, and Chipmunk
-- Save your own settings to a file and load them again. A preset file is plain JSON
-- The preset list shows which built-in preset is in use, and **Custom** once a setting has been changed
+- Presets of your own. **Save Preset**, then **Save to My Presets**, keeps the settings of the route shown under a name. Your presets are listed below the built-in ones, after a line, and are chosen in the same way. Saving under a name you already use asks before replacing that preset
+- **...** next to the list renames or removes the preset of yours that is shown. Removing it deletes its file; the routes keep their settings
+- A preset of yours holds every setting of a route, as a preset file does: choosing it also sets **Enable Effects**, the buffer size, and the pitch voices to what they were when it was saved
+- Your presets are files in the `Presets` folder beside the settings (see [Where settings are kept](#where-settings-are-kept)), one `.json` file each, named after the preset. A preset file copied there is in the list the next time the list is opened. A file there that cannot be used is left out, and the status line says which one and why
+- A name can be up to 60 characters long. It cannot contain `< > : " / \ | ? *`, end with a full stop, or be the name of a built-in preset
+- **Save Preset**, then **Save to File**, and **Load Preset** save and load a preset file anywhere else, for example to share it. The file dialogs open in the folder used last, also after a restart. A preset file is plain JSON
+- The preset list shows which preset is in use, built-in or your own, and **Custom** once a setting has been changed. **Enable Effects**, the buffer size, and the pitch voices do not count as a change
 
 ### Routing
 
@@ -120,6 +125,8 @@ A single route runs both of its devices as one stream. More routes run each devi
 ### Where settings are kept
 
 In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`. Deleting the file returns the app to its defaults.
+
+Your presets are in the `Presets` folder beside it, `%APPDATA%\OpenVChange\Presets` on Windows, one `.json` file each. Deleting `settings.json` leaves them alone.
 
 ## Building a Standalone Executable
 

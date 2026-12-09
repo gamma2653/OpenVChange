@@ -113,11 +113,13 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - `MainWindow.preset_controls()` maps each preset key to its control and is the single list that saving, loading, and checking all use. A new setting only needs an entry there
 - A preset is checked in full before anything is applied. Wrong types refuse the preset; out-of-range numbers are clamped and reported
 - Preset keys and their units (slider units, not engine units) are a file format. Do not rename keys or change what a value means: users have presets on disk
+- The library: the user's own presets, one file each in `Presets` beside `settings.json`, named after the preset. `library()` reads and checks the whole folder and returns the files it left out, with the reason; nothing in the folder can raise. `library_name()` decides what a preset can be called: a file name Windows allows, and not the name of a built-in preset
+- In the window the user's presets follow the built-in ones in the list, after a separator (`MainWindow.library_entry()` maps a list index to one). The folder is read again whenever the list opens (`PresetList.about_to_open`), and a preset's file is read again when it is chosen
 
 **`openvchange/builtin_presets.py`** - Presets that come with the app
 - `BUILT_IN` maps names to complete presets, defined with `preset(...)` as changes to `NEUTRAL`
 - A built-in preset sets every effect and none of the session settings (master switch, buffer size, pitch voices)
-- The list in the window is never set directly: `show_matching_builtin_preset()` runs whenever a control changes and shows the preset the controls match, or Custom
+- The list in the window is never set directly: `show_matching_builtin_preset()` runs whenever a control changes and shows the preset the controls match, built-in or the user's own, or Custom. The preset shown stays shown while it matches, and session settings never count in the match. The only exception is `refresh_library()`, which keeps the user's preset shown when it rebuilds the list
 - Tests check that every preset fits the controls and leaves headroom on a voice at a normal level. They cannot check how a preset sounds
 
 **`openvchange/hotkey.py`** - System-wide shortcut (Windows only)
@@ -131,7 +133,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Anything added to `assets/` is packed into the executable by the spec
 
 **`openvchange/settings.py`** - What is remembered between launches
-- The routes (devices by identity, with their channels), each with its settings and its shortcut, the tab that was shown, and the device filter, as `settings.json` in the per-user configuration folder (`%APPDATA%\OpenVChange` on Windows)
+- The routes (devices by identity, with their channels), each with its settings and its shortcut, the tab that was shown, the device filter, and the folder the preset file dialogs used last, as `settings.json` in the per-user configuration folder (`%APPDATA%\OpenVChange` on Windows)
 - The effect settings inside it have the same form as a preset and go through the same checks. `settings.routes()` checks the form of the rest
 - Files from before there were routes have `input_device`, `output_device`, `effects_shortcut`, and `preset` only, and load as one route. Those four are still written, for the first route, so that an older version can read a newer file
 - Saved when the window closes, restored after the device lists are filled. A damaged file is reported in the status line and never prevents startup

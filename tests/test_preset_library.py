@@ -1,0 +1,507 @@
+"""Your own presets: a folder of preset files, listed after the built-in presets."""
+
+import json
+import re
+
+import pytest
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+
+from openvchange import presets
+from openvchange.__main__ import MainWindow
+from openvchange.builtin_presets import BUILT_IN
+from openvchange.presets import Number, PresetError, Toggle
+from openvchange.widgets import PresetList
+
+FIELDS = {"enabled": Toggle(), "gain": Number(-100, 100), "pitch": Number(-120, 120)}
+MINE = {"gain": 9, "pitch": 40}
+
+
+def write(folder, file_name, content):
+    """Put a file in a folder, as a user copying it there would."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / file_name
+    path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+    return path
+
+
+def files(folder):
+    return sorted(path.name for path in folder.iterdir())
+
+
+# --- the folder ----------------------------------------------------------------
+
+
+def test_a_missing_folder_is_an_empty_library(tmp_path):
+    assert presets.library(tmp_path / "nothing", FIELDS) == ([], [])
+
+
+def test_presets_are_listed_by_name_whatever_the_case(tmp_path):
+    write(tmp_path, "b.json", {"gain": 2})
+    write(tmp_path, "A.json", {"gain": 1})
+    write(tmp_path, "c.JSON", {"gain": 3})
+    write(tmp_path, "notes.txt", "not a preset")
+    write(tmp_path, "d.json.part", {"gain": 4})
+
+    entries, skipped = presets.library(tmp_path, FIELDS)
+
+    assert [entry.name for entry in entries] == ["A", "b", "c"]
+    assert [entry.values for entry in entries] == [{"gain": 1}, {"gain": 2}, {"gain": 3}]
+    assert entries[2].path == tmp_path / "c.JSON"
+    assert skipped == []
+
+
+def test_files_that_are_not_presets_are_left_out_and_named(tmp_path):
+    write(tmp_path, "good.json", {"gain": 3})
+    write(tmp_path, "broken.json", "{ broken")
+    write(tmp_path, "list.json", "[1, 2]")
+    write(tmp_path, "wrong.json", {"gain": "loud"})
+    write(tmp_path, "empty.json", {"reverb": 4})
+    write(tmp_path, "Neutral.json", {"gain": 1})
+    (tmp_path / "folder.json").mkdir()
+
+    entries, skipped = presets.library(tmp_path, FIELDS)
+
+    assert [entry.name for entry in entries] == ["good"]
+    assert skipped == [
+        "broken.json: the file is not valid JSON (line 1)",
+        "empty.json: the file holds no setting this version knows",
+        "list.json: the file does not contain a preset",
+        'Neutral.json: "Neutral" is the name of a built-in preset',
+        "wrong.json: 'gain' must be a whole number, not the text \"loud\"",
+    ]
+
+
+def test_a_file_too_large_to_be_a_preset_is_not_read(tmp_path):
+    write(tmp_path, "huge.json", {"gain": 1, "padding": "x" * presets.LARGEST_FILE})
+    assert presets.library(tmp_path, FIELDS) == ([], ["huge.json: the file is too large to be a preset"])
+
+
+def test_out_of_range_values_are_brought_into_range(tmp_path):
+    write(tmp_path, "loud.json", {"gain": 500})
+    entries, skipped = presets.library(tmp_path, FIELDS)
+    assert entries[0].values == {"gain": 100}
+    assert skipped == []
+
+
+def test_a_folder_that_is_a_file_is_reported(tmp_path):
+    write(tmp_path, "Presets", "not a folder")
+    entries, skipped = presets.library(tmp_path / "Presets", FIELDS)
+    assert entries == []
+    assert len(skipped) == 1
+    assert skipped[0].startswith("the folder could not be read (")
+
+
+@pytest.mark.parametrize(
+    ("text", "name"), [("Robot", "Robot"), ("  Deep & dark  ", "Deep & dark"), ("v1.2 final", "v1.2 final")]
+)
+def test_names_a_preset_can_have(text, name):
+    assert presets.library_name(text) == name
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("", "a preset needs a name"),
+        ("   ", "a preset needs a name"),
+        ("a/b", "a preset name cannot contain any of " + " ".join(presets.FORBIDDEN)),
+        ('say "hi"', "a preset name cannot contain any of " + " ".join(presets.FORBIDDEN)),
+        ("tab\there", "a preset name cannot contain control characters"),
+        ("x" * 61, "a preset name can be at most 60 characters long"),
+        ("the end.", "a preset name cannot end with a full stop"),
+        ("con", 'Windows does not allow "con" as a file name'),
+        ("COM1.old", 'Windows does not allow "COM1.old" as a file name'),
+        ("neutral", '"neutral" is the name of a built-in preset'),
+    ],
+)
+def test_names_a_preset_cannot_have(text, problem):
+    with pytest.raises(PresetError, match=re.escape(problem)):
+        presets.library_name(text)
+
+
+def test_saving_into_the_library_makes_the_folder(tmp_path):
+    folder = tmp_path / "config" / "Presets"
+    path = presets.save_to_library(folder, "Robot", {"gain": 2})
+    assert path == folder / "Robot.json"
+    assert presets.load(path) == {"gain": 2}
+
+
+def test_saving_under_a_name_in_use_replaces_that_file(tmp_path):
+    write(tmp_path, "Deep.json", {"gain": 1})
+    path = presets.save_to_library(tmp_path, "deep", {"gain": 2})
+    assert path.name == "Deep.json"
+    assert files(tmp_path) == ["Deep.json"]
+    assert presets.load(path) == {"gain": 2}
+
+
+def test_a_folder_that_cannot_be_made_is_reported(tmp_path):
+    write(tmp_path, "config", "a file where the folder should be")
+    with pytest.raises(PresetError, match="the presets folder could not be made"):
+        presets.save_to_library(tmp_path / "config" / "Presets", "Robot", {"gain": 2})
+
+
+def test_rename(tmp_path):
+    path = write(tmp_path, "Mine.json", MINE)
+    assert presets.rename(path, "Robot") == tmp_path / "Robot.json"
+    assert files(tmp_path) == ["Robot.json"]
+    assert presets.load(tmp_path / "Robot.json") == MINE
+
+
+def test_rename_can_change_only_the_case(tmp_path):
+    path = write(tmp_path, "mine.json", MINE)
+    presets.rename(path, "Mine")
+    assert files(tmp_path) == ["Mine.json"]
+
+
+def test_rename_never_replaces_another_preset(tmp_path):
+    path = write(tmp_path, "Mine.json", MINE)
+    write(tmp_path, "Other.json", {"gain": 1})
+    with pytest.raises(PresetError, match='there is already a preset named "Other"'):
+        presets.rename(path, "other")
+    assert files(tmp_path) == ["Mine.json", "Other.json"]
+    assert presets.load(tmp_path / "Other.json") == {"gain": 1}
+
+
+def test_remove(tmp_path):
+    path = write(tmp_path, "Mine.json", MINE)
+    presets.remove(path)
+    presets.remove(path)  # already gone is not an error
+    assert files(tmp_path) == []
+
+
+# --- the window ----------------------------------------------------------------
+
+
+@pytest.fixture
+def folder(settings_path):
+    """The presets folder of a window, beside the settings the tests use."""
+    return settings_path.parent / presets.LIBRARY_FOLDER
+
+
+@pytest.fixture
+def window(qapp, folder):
+    write(folder, "Mine.json", MINE)
+    write(folder, "Other.json", {"gain": -6, "treble": 2})
+    w = MainWindow()
+    yield w
+    w.close()
+
+
+def names(window):
+    return [window.preset_combo.itemText(i) for i in range(window.preset_combo.count())]
+
+
+def choose(window, name):
+    """Pick a preset the way a user does."""
+    index = window.preset_combo.findText(name)
+    window.preset_combo.setCurrentIndex(index)
+    window.preset_combo.activated.emit(index)
+
+
+def type_name(monkeypatch, text, ok=True):
+    """Answer every name dialog with `text`, and keep the name each one offered."""
+    offered = []
+
+    def dialog(*args, **kwargs):
+        offered.append(args[4])
+        return text, ok
+
+    monkeypatch.setattr(QInputDialog, "getText", dialog)
+    return offered
+
+
+def reply(monkeypatch, yes):
+    """Answer every question, and keep what was asked."""
+    asked = []
+
+    def question(*args, **kwargs):
+        asked.append(args[2])
+        return QMessageBox.StandardButton.Yes if yes else QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    return asked
+
+
+def test_your_presets_are_listed_after_the_built_in_ones_below_a_line(window):
+    assert names(window) == [*BUILT_IN, "", "Mine", "Other"]
+    assert window.preset_combo.currentText() == "Neutral"
+    assert window.status_label.text() == "Status: Stopped"
+
+
+def test_choosing_your_preset_applies_it_and_shows_it(window):
+    choose(window, "Mine")
+
+    assert window.route.gain_slider.value() == 9
+    assert window.route.effects.pitch_semitones == pytest.approx(4.0)
+    assert window.preset_combo.currentText() == "Mine"
+    assert window.status_label.text() == "Status: Preset applied: Mine"
+    assert window.manage_preset_button.isEnabled()
+
+
+def test_changing_a_setting_shows_custom_and_changing_it_back_shows_your_preset(window):
+    choose(window, "Mine")
+
+    window.route.gain_slider.setValue(3)
+    assert window.preset_combo.currentIndex() == -1
+    assert not window.manage_preset_button.isEnabled()
+
+    window.route.gain_slider.setValue(9)
+    assert window.preset_combo.currentText() == "Mine"
+
+
+def test_session_settings_do_not_make_your_preset_custom(window, folder):
+    write(folder, "Full.json", {**MINE, "effects_enabled": True, "buffer_size": 2048})
+    window.on_preset_list_opening()
+    choose(window, "Full")
+    assert window.route.buffer_size_combo.currentData() == 2048
+
+    window.route.effects_checkbox.setChecked(False)
+    window.route.buffer_size_combo.setCurrentIndex(0)
+
+    assert window.preset_combo.currentText() == "Full"
+
+
+def test_your_preset_that_matches_a_built_in_one_stays_shown(window, folder):
+    write(folder, "Low.json", BUILT_IN["Deep voice"])
+    window.on_preset_list_opening()
+
+    choose(window, "Low")
+    assert window.preset_combo.currentText() == "Low"
+
+    choose(window, "Deep voice")
+    assert window.preset_combo.currentText() == "Deep voice"
+
+
+def test_a_value_out_of_range_is_mentioned_when_chosen(window, folder):
+    write(folder, "Loud.json", {"gain": 500})
+    window.on_preset_list_opening()
+
+    choose(window, "Loud")
+
+    assert window.route.gain_slider.value() == 100
+    assert window.status_label.text() == (
+        "Status: Preset applied: Loud ('gain' was changed from 500 to 100 to fit its range)"
+    )
+    assert window.preset_combo.currentText() == "Loud"
+
+
+def test_a_preset_whose_file_went_bad_is_not_applied(window, folder):
+    write(folder, "Mine.json", "{ broken")
+
+    choose(window, "Mine")
+
+    assert window.route.gain_slider.value() == 0
+    assert window.status_label.text() == (
+        'Status: Could not apply preset "Mine": the file is not valid JSON (line 1)'
+    )
+    assert names(window) == [*BUILT_IN, "", "Other"]
+    assert window.preset_combo.currentText() == "Neutral"
+
+    # It has been said, and is not said again each time the list opens.
+    window.status_label.setText("Status: Running")
+    window.on_preset_list_opening()
+    assert window.status_label.text() == "Status: Running"
+
+
+def test_files_that_cannot_be_used_are_reported_at_startup(qapp, folder):
+    write(folder, "Mine.json", MINE)
+    write(folder, "broken.json", "{ broken")
+
+    w = MainWindow()
+
+    assert names(w) == [*BUILT_IN, "", "Mine"]
+    assert w.status_label.text() == (
+        "Status: Stopped. Left out of the preset list: broken.json: the file is not valid JSON (line 1)"
+    )
+    w.close()
+
+
+def test_the_folder_is_read_again_when_the_list_opens(window, folder):
+    write(folder, "Later.json", {"gain": 4})
+    write(folder, "bad.json", "[1]")
+
+    window.preset_combo.showPopup()
+    window.preset_combo.hidePopup()
+
+    assert names(window) == [*BUILT_IN, "", "Later", "Mine", "Other"]
+    assert window.status_label.text() == (
+        "Status: Left out of the preset list: bad.json: the file does not contain a preset"
+    )
+
+    window.status_label.setText("Status: Running")
+    window.preset_combo.showPopup()
+    window.preset_combo.hidePopup()
+    assert window.status_label.text() == "Status: Running"
+
+
+def test_the_list_says_when_it_opens(qapp):
+    combo = PresetList()
+    combo.addItems(["a", "b"])
+    opened = []
+    combo.about_to_open.connect(lambda: opened.append(True))
+
+    combo.showPopup()
+    combo.hidePopup()
+
+    assert opened == [True]
+
+
+def test_save_to_your_presets(window, folder, monkeypatch):
+    offered = type_name(monkeypatch, "  Robot ")
+    window.route.gain_slider.setValue(7)
+
+    window.on_save_to_library()
+
+    assert offered == [""]
+    assert json.loads((folder / "Robot.json").read_text(encoding="utf-8")) == window.route.get_preset()
+    assert window.preset_combo.currentText() == "Robot"
+    assert window.status_label.text() == "Status: Preset saved: Robot"
+
+
+def test_saving_again_offers_the_name_of_your_preset_and_asks_before_replacing(window, folder, monkeypatch):
+    choose(window, "Other")
+    window.route.treble_slider.setValue(5)
+    assert window.preset_combo.currentIndex() == -1
+    offered = type_name(monkeypatch, "other")
+    asked = reply(monkeypatch, yes=False)
+
+    window.on_save_to_library()
+
+    assert offered == ["Other"]
+    assert asked == ['Replace your preset "Other" with the settings of the route shown?']
+    assert json.loads((folder / "Other.json").read_text(encoding="utf-8")) == {"gain": -6, "treble": 2}
+
+    reply(monkeypatch, yes=True)
+    window.on_save_to_library()
+
+    assert files(folder) == ["Mine.json", "Other.json"]
+    assert json.loads((folder / "Other.json").read_text(encoding="utf-8"))["treble"] == 5
+    assert window.preset_combo.currentText() == "Other"
+    assert window.status_label.text() == "Status: Preset saved: Other"
+
+
+def test_a_name_that_cannot_be_used_is_refused(window, folder, monkeypatch):
+    type_name(monkeypatch, "Neutral")
+    window.on_save_to_library()
+    assert window.status_label.text() == 'Status: Could not save preset: "Neutral" is the name of a built-in preset'
+    assert files(folder) == ["Mine.json", "Other.json"]
+
+
+def test_cancelling_the_name_saves_nothing(window, folder, monkeypatch):
+    type_name(monkeypatch, "Robot", ok=False)
+    window.on_save_to_library()
+    assert files(folder) == ["Mine.json", "Other.json"]
+    assert window.status_label.text() == "Status: Stopped"
+
+
+def test_the_first_preset_saved_makes_the_folder(qapp, folder, monkeypatch):
+    w = MainWindow()
+    assert names(w) == list(BUILT_IN)
+    type_name(monkeypatch, "Robot")
+    w.route.pitch_slider.setValue(-30)
+
+    w.on_save_to_library()
+
+    assert files(folder) == ["Robot.json"]
+    assert names(w) == [*BUILT_IN, "", "Robot"]
+    w.close()
+
+
+def test_rename_your_preset(window, folder, monkeypatch):
+    choose(window, "Mine")
+    offered = type_name(monkeypatch, "Robot")
+
+    window.on_rename_preset()
+
+    assert offered == ["Mine"]
+    assert files(folder) == ["Other.json", "Robot.json"]
+    assert names(window) == [*BUILT_IN, "", "Other", "Robot"]
+    assert window.preset_combo.currentText() == "Robot"
+    assert window.status_label.text() == "Status: Preset Mine renamed to Robot"
+
+
+def test_rename_never_replaces_another_of_your_presets(window, folder, monkeypatch):
+    choose(window, "Mine")
+    type_name(monkeypatch, "other")
+
+    window.on_rename_preset()
+
+    assert window.status_label.text() == 'Status: Could not rename preset: there is already a preset named "Other"'
+    assert files(folder) == ["Mine.json", "Other.json"]
+
+
+def test_remove_your_preset_after_asking(window, folder, monkeypatch):
+    choose(window, "Mine")
+    asked = reply(monkeypatch, yes=False)
+
+    window.on_remove_preset()
+
+    assert asked == ['Remove your preset "Mine"? Its file is deleted. The settings of the routes stay as they are.']
+    assert files(folder) == ["Mine.json", "Other.json"]
+
+    reply(monkeypatch, yes=True)
+    window.on_remove_preset()
+
+    assert files(folder) == ["Other.json"]
+    assert names(window) == [*BUILT_IN, "", "Other"]
+    assert window.route.gain_slider.value() == 9
+    assert window.preset_combo.currentIndex() == -1
+    assert window.status_label.text() == "Status: Preset removed: Mine"
+    assert not window.manage_preset_button.isEnabled()
+
+
+def test_rename_and_remove_are_only_for_your_presets(window):
+    assert not window.manage_preset_button.isEnabled()
+    choose(window, "Mine")
+    assert window.manage_preset_button.isEnabled()
+    choose(window, "Giant")
+    assert not window.manage_preset_button.isEnabled()
+
+
+def test_your_preset_is_shown_again_after_a_restart(window):
+    choose(window, "Mine")
+    window.close()
+
+    w = MainWindow()
+
+    assert w.preset_combo.currentText() == "Mine"
+    w.close()
+
+
+# --- the file dialogs ----------------------------------------------------------
+
+
+def test_file_dialogs_open_in_the_folder_used_last_even_after_a_restart(qapp, tmp_path, monkeypatch):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    opened_in = []
+
+    def dialog(*args, **kwargs):
+        opened_in.append(args[2])
+        return str(shared / "voice.json"), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", dialog)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", dialog)
+
+    w = MainWindow()
+    w.on_save_preset()
+    w.on_load_preset()
+    w.close()
+    w = MainWindow()
+    w.on_load_preset()
+    w.close()
+
+    assert opened_in == ["", str(shared), str(shared)]
+
+
+def test_a_damaged_folder_setting_is_ignored(qapp, settings_path, monkeypatch):
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps({"preset_folder": 3}))
+    opened_in = []
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: opened_in.append(a[2]) or ("", ""))
+
+    w = MainWindow()
+    w.on_load_preset()
+
+    assert opened_in == [""]
+    assert w.status_label.text() == "Status: Stopped"
+    w.close()
