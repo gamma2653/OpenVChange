@@ -9,7 +9,7 @@ from PySide6.QtGui import QKeySequence
 from openvchange import settings
 from openvchange.__main__ import MainWindow
 from openvchange.hotkey import MOD_ALT, MOD_CONTROL
-from openvchange.settings import SettingsError
+from openvchange.settings import DamagedSettings, SettingsError
 from tests.fakes import MME, WASAPI, FakePyAudio, device
 
 # --- the file ------------------------------------------------------------------
@@ -30,8 +30,45 @@ def test_save_creates_the_folder_and_round_trips(tmp_path):
 def test_damaged_file_is_reported(tmp_path, content):
     path = tmp_path / "settings.json"
     path.write_text(content)
-    with pytest.raises(SettingsError, match="damaged"):
+    with pytest.raises(DamagedSettings, match="damaged"):
         settings.load(path)
+
+
+def test_lists_nested_too_deep_for_python_are_a_damaged_file(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"preset": ' + "[" * 20000 + "]" * 20000 + "}")
+    with pytest.raises(DamagedSettings, match="damaged"):
+        settings.load(path)
+
+
+@pytest.mark.skipif(not hasattr(sys, "get_int_max_str_digits"), reason="this Python reads numbers of any length")
+def test_a_number_too_long_for_python_is_a_damaged_file(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"preset": {"gain": ' + "9" * 5000 + "}}")
+    with pytest.raises(DamagedSettings, match="damaged"):
+        settings.load(path)
+
+
+def test_a_file_that_is_not_text_is_damaged(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_bytes(b'{"preset": \x80\x81}')
+    with pytest.raises(DamagedSettings, match="not a text file"):
+        settings.load(path)
+
+
+def test_a_file_that_cannot_be_read_says_why_and_is_not_called_damaged(tmp_path):
+    path = tmp_path / "settings.json"
+    path.mkdir()
+    with pytest.raises(SettingsError, match=r"^the file could not be read \(.+\)$") as refused:
+        settings.load(path)
+    assert not isinstance(refused.value, DamagedSettings)
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_a_utf16_file_with_a_byte_order_mark_loads(tmp_path, encoding):
+    path = tmp_path / "settings.json"
+    path.write_bytes("﻿".encode(encoding) + '{"preset": {"gain": 2}}'.encode(encoding))
+    assert settings.load(path) == {"preset": {"gain": 2}}
 
 
 def test_file_with_a_byte_order_mark_loads(tmp_path):
@@ -48,10 +85,12 @@ def test_failed_save_keeps_the_previous_settings(tmp_path, monkeypatch):
         raise PermissionError("locked")
 
     monkeypatch.setattr(settings.os, "replace", refuse)
-    with pytest.raises(SettingsError, match="could not be written"):
+    with pytest.raises(SettingsError, match=r"could not be written \(.+\)"):
         settings.save(path, {"preset": {"gain": 2}})
 
+    monkeypatch.undo()
     assert settings.load(path) == {"preset": {"gain": 1}}
+    assert [p.name for p in tmp_path.iterdir()] == ["settings.json"]  # no settings.json.part left
 
 
 def test_default_path_is_per_user_and_named_after_the_app(monkeypatch, tmp_path):
@@ -178,10 +217,28 @@ def test_unusable_settings_are_reported_and_defaults_are_used(qapp, settings_pat
 
     w = MainWindow()
 
-    assert w.status_label.text() == f"Status: Your saved settings could not be restored: {reason}"
+    assert w.status_label.text() == (
+        f"Status: Your saved settings could not be restored: {reason}. It was kept as settings.json.bad"
+    )
     assert w.route.gain_slider.value() == 0
     assert not w.route.show_all_devices_checkbox.isChecked()
     w.close()
+
+    # Closing saved the defaults, and did not write over the file that could not be used.
+    assert (settings_path.parent / "settings.json.bad").read_text() == content
+    assert json.loads(settings_path.read_text())["preset"]["gain"] == 0
+
+
+def test_a_settings_file_that_cannot_be_read_is_left_where_it_is(qapp, settings_path):
+    settings_path.mkdir(parents=True)  # a folder where the file should be
+
+    w = MainWindow()
+
+    assert w.status_label.text().startswith("Status: Your saved settings could not be restored: the file could not be read (")
+    assert "kept as" not in w.status_label.text()
+    assert settings_path.is_dir()
+    assert not (settings_path.parent / "settings.json.bad").exists()
+    assert w.close()
 
 
 def test_settings_from_a_newer_version_still_load(qapp, settings_path):
@@ -397,7 +454,9 @@ def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, set
 
     w = MainWindow()
 
-    assert w.status_label.text() == "Status: Your saved settings could not be restored: the file is damaged"
+    assert w.status_label.text() == (
+        "Status: Your saved settings could not be restored: the file is damaged. It was kept as settings.json.bad"
+    )
     assert w.route.gain_slider.value() == 0
     assert not w.show_all_devices
     assert len(w.routes) == 1
@@ -411,11 +470,15 @@ def test_a_wrong_value_on_any_route_refuses_the_whole_file(qapp, settings_path):
     w = MainWindow()
 
     assert w.status_label.text() == (
-        "Status: Your saved settings could not be restored: 'gain' must be a whole number, not the text \"loud\""
+        "Status: Your saved settings could not be restored: 'gain' must be a whole number, not the text \"loud\". "
+        "It was kept as settings.json.bad"
     )
     assert len(w.routes) == 1
     assert w.route.gain_slider.value() == 0
     w.close()
+
+    kept = json.loads((settings_path.parent / "settings.json.bad").read_text())
+    assert [route["preset"]["gain"] for route in kept["routes"]] == [5, "loud"]
 
 
 def test_a_value_out_of_range_is_fitted_and_its_route_is_named(qapp, settings_path):

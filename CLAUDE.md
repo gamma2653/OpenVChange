@@ -118,7 +118,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 
 **`openvchange/presets.py`** - Preset files
 - Reads, checks, and writes presets; no Qt
-- `MainWindow.preset_controls()` maps each preset key to its control and is the single list that saving, loading, and checking all use. A new setting only needs an entry there
+- `RoutePanel.preset_controls()` maps each preset key to its control and is the single list that saving, loading, and checking all use. A new setting only needs an entry there
 - A preset is checked in full before anything is applied. Wrong types refuse the preset; out-of-range numbers are clamped and reported
 - Preset keys and their units (slider units, not engine units) are a file format. Do not rename keys or change what a value means: users have presets on disk
 - The library: the user's own presets, one file each in `Presets` beside `settings.json`, named after the preset. `library()` reads and checks the whole folder and returns the files it left out, with the reason; nothing in the folder can raise. `library_name()` decides what a preset can be called: a file name Windows allows, and not the name of a built-in preset or Custom (the list's placeholder, `presets.CUSTOM`). Save to My Presets leaves the session settings out, as the built-in presets do; a file that holds nothing else is left out of the library
@@ -132,6 +132,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 
 **`openvchange/hotkey.py`** - System-wide shortcut (Windows only)
 - `GlobalHotkey` registers one shortcut with `RegisterHotKey` for the GUI thread and hears about presses through a native event filter. No window handle is involved. Each instance takes an id of its own (`HOTKEY_ID` and up, given back on `close()`), so every route can have a shortcut
+- `set_sequence()` gives the old shortcut back before it registers the new one. If the new one is refused it takes the old one back; if that is refused too, the error says no shortcut is in use, and `sequence` is empty
 - No shortcut is set by default: Ctrl+Alt plus a letter types a character on many keyboard layouts, and any default could clash with another application
 - Tests replace the backend with a fake (`tests/conftest.py`). Presses are tested by posting the real `WM_HOTKEY` message to the thread. Never simulate key presses in a test: they would go to whatever has the focus on the machine running the tests
 
@@ -145,6 +146,8 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - The effect settings inside it have the same form as a preset and go through the same checks. `settings.routes()` checks the form of the rest
 - Files from before there were routes have `input_device`, `output_device`, `effects_shortcut`, and `preset` only, and load as one route. Those four are still written, for the first route, so that an older version can read a newer file
 - Saved when the window closes, restored after the device lists are filled. A damaged file is reported in the status line and never prevents startup
+- Read as a preset file is: UTF-8 with or without a byte-order mark, or UTF-16 with one (`presets.decode`)
+- A file that was read but cannot be used (`DamagedSettings`, or a `PresetError` from a route's preset) is renamed `settings.json.bad` (`set_aside()`), so the save at close does not write over it. A file that cannot be read at all (locked, no permission) is left where it is
 - Tests redirect `settings.default_path` to a temporary folder (`tests/conftest.py`), so they never read or write real settings
 
 ## Audio Processing Pipeline

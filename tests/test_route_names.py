@@ -270,7 +270,9 @@ def test_a_name_that_is_not_text_refuses_the_file(qapp, settings_path):
 
     w = MainWindow()
 
-    assert w.status_label.text() == "Status: Your saved settings could not be restored: the file is damaged"
+    assert w.status_label.text() == (
+        "Status: Your saved settings could not be restored: the file is damaged. It was kept as settings.json.bad"
+    )
     assert tab_titles(w) == ["Route 1"]
     assert w.route.gain_slider.value() == 0
     w.close()

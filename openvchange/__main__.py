@@ -632,14 +632,25 @@ class MainWindow(QMainWindow):
                 return
             show_all = saved.get("show_all_devices", False)
             if not isinstance(show_all, bool):
-                raise settings.SettingsError("the file is damaged")
+                raise settings.DamagedSettings("the file is damaged")
             routes = settings.routes(saved)
             # The whole file is checked before anything is applied.
             fields = self.route.preset_fields()
             checked = [presets.check(route["preset"], fields) for route in routes]
         except (settings.SettingsError, presets.PresetError) as e:
             logger.warning("Could not restore settings from %s: %s", self.settings_path, e)
-            self.status_label.setText(f"Status: Your saved settings could not be restored: {e}")
+            status = f"Status: Your saved settings could not be restored: {e}"
+            if isinstance(e, (settings.DamagedSettings, presets.PresetError)):
+                # Closing saves the settings in use, which would write over the file and lose
+                # every route it held. Kept aside, it can be mended by hand. A file that could
+                # not be read at all is left where it is: what it holds may be fine.
+                try:
+                    kept = settings.set_aside(self.settings_path)
+                except settings.SettingsError as error:
+                    logger.warning("Could not keep %s aside: %s", self.settings_path, error)
+                else:
+                    status += f". It was kept as {kept.name}"
+            self.status_label.setText(status)
             return
 
         several = len(routes) > 1
