@@ -1,6 +1,8 @@
 """The main window: device lists, controls, presets, and start/stop."""
 
+import gc
 import json
+import weakref
 
 import pytest
 from PySide6.QtWidgets import QFileDialog
@@ -576,3 +578,18 @@ def test_closing_the_window_stops_audio(window):
     assert not engine.running
     assert stream.closed
     assert pa.terminated
+
+
+def test_a_closed_window_is_freed_as_soon_as_nothing_refers_to_it(qapp):
+    # Not later by Python's garbage collector, which would free it whenever it next runs,
+    # perhaps while Qt is delivering an event to one of the window's widgets.
+    gc.disable()
+    try:
+        w = MainWindow()
+        w.add_route()
+        freed = weakref.ref(w)
+        w.close()
+        del w
+        assert freed() is None
+    finally:
+        gc.enable()

@@ -2,9 +2,41 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt
+import html
+
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QWidget
+
+
+class StatusLine(QLabel):
+    """The status line: plain text, with all of it in the tooltip for a message that does not fit.
+
+    The tooltip is set with every message, so it never shows one the line no longer does.
+    """
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        # Messages can hold a route's name or text from a preset file: the user's text, never markup.
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        # Unlike a label, a tooltip has no text format: Qt guesses, and takes text such as a
+        # route named A<b>B</b> for markup. Escaped and marked as rich text, it is always
+        # shown as typed.
+        self.setToolTip(f"<qt>{html.escape(text)}</qt>")
+
+
+class PresetList(QComboBox):
+    """A drop-down list that says when it is about to open, so that it can be filled afresh."""
+
+    about_to_open = Signal()
+
+    def showPopup(self) -> None:
+        self.about_to_open.emit()
+        super().showPopup()
 
 
 class LevelMeter(QWidget):

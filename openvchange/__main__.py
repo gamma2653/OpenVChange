@@ -1,23 +1,26 @@
 """Main entry point for OpenVChange audio routing application."""
 
-import html
 import logging
 import sys
+import weakref
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
+    QMessageBox,
     QPushButton,
     QTabBar,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -27,6 +30,7 @@ from openvchange.audio import AudioProcessor, AudioStartError
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.hotkey import HotkeyError
 from openvchange.route_panel import DEVICE_IDENTITY_ROLE, RoutePanel
+from openvchange.widgets import PresetList, StatusLine
 
 logger = logging.getLogger(__name__)
 
@@ -39,15 +43,6 @@ def clean_route_name(text):
     if not isinstance(text, str):
         return ""
     return " ".join(text.split())[:ROUTE_NAME_MAX].strip()
-
-
-def plain_tooltip(text):
-    """Tooltip text that shows exactly as given.
-
-    Unlike a label, a tooltip has no text format: Qt guesses, and takes text such as a route
-    named A<b>B</b> for markup. Escaped and marked as rich text, it is always shown as typed.
-    """
-    return f"<qt>{html.escape(text)}</qt>"
 
 
 class MainWindow(QMainWindow):
@@ -67,10 +62,21 @@ class MainWindow(QMainWindow):
         # One panel per route of the engine, in the same order.
         self.routes = []
         self.show_all_devices = False
+        # The user's own presets, one file each, listed after the built-in ones.
+        self.library_path = Path(self.settings_path).parent / presets.LIBRARY_FOLDER
+        self.library = []
+        self.reported_skipped = []
+        self.last_library_name = ""
+        # Where the preset file dialogs open: the folder used last.
+        self.preset_folder = ""
 
         self.init_ui()
         self.add_route_panel(self.audio_processor.routes[0])
+        skipped = self.refresh_library()
         self.restore_settings()
+        if skipped:
+            self.report_skipped(skipped, said=self.status_label.text())
+        self.reported_skipped = skipped
 
     def init_ui(self):
         """Initialize the user interface."""
@@ -107,30 +113,51 @@ class MainWindow(QMainWindow):
 
         layout.addLayout(button_layout)
 
-        # Presets: the ones that come with the app, and the user's own files
+        # Presets: the ones that come with the app, then the user's own (see refresh_library)
         preset_layout = QHBoxLayout()
         preset_layout.addWidget(QLabel("Preset:"))
-        self.preset_combo = QComboBox()
+        self.preset_combo = PresetList()
         self.preset_combo.addItems(list(BUILT_IN))
-        self.preset_combo.setPlaceholderText("Custom")
-        self.preset_combo.setToolTip("Presets that come with OpenVChange. Shows Custom once you change a setting.")
-        self.preset_combo.activated.connect(self.on_builtin_preset_chosen)
+        self.preset_combo.setPlaceholderText(presets.CUSTOM)
+        self.preset_combo.setToolTip(
+            "Presets that come with OpenVChange, then your own below the line. Shows Custom once you change a setting."
+        )
         preset_layout.addWidget(self.preset_combo, stretch=1)
 
+        self.manage_preset_button = QToolButton()
+        self.manage_preset_button.setText("...")
+        self.manage_preset_button.setToolTip("Rename or remove the preset of yours that is shown")
+        self.manage_preset_button.setAccessibleName("Rename or remove preset")
+        self.manage_preset_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        manage_menu = QMenu(self.manage_preset_button)
+        manage_menu.addAction("Rename...").triggered.connect(self.on_rename_preset)
+        manage_menu.addAction("Remove...").triggered.connect(self.on_remove_preset)
+        self.manage_preset_button.setMenu(manage_menu)
+        self.manage_preset_button.setEnabled(False)
+        preset_layout.addWidget(self.manage_preset_button)
+
+        self.preset_combo.activated.connect(self.on_preset_chosen)
+        self.preset_combo.about_to_open.connect(self.on_preset_list_opening)
+        self.preset_combo.currentIndexChanged.connect(self.update_library_actions)
+
         self.save_preset_button = QPushButton("Save Preset")
-        self.save_preset_button.clicked.connect(self.on_save_preset)
+        self.save_preset_button.setToolTip("Save the settings of the route shown to your presets, or to a file")
+        save_menu = QMenu(self.save_preset_button)
+        save_menu.addAction("Save to My Presets...").triggered.connect(self.on_save_to_library)
+        save_menu.addAction("Save to File...").triggered.connect(self.on_save_preset)
+        self.save_preset_button.setMenu(save_menu)
         preset_layout.addWidget(self.save_preset_button)
 
         self.load_preset_button = QPushButton("Load Preset")
+        self.load_preset_button.setToolTip("Load a preset file from anywhere into the route shown")
         self.load_preset_button.clicked.connect(self.on_load_preset)
         preset_layout.addWidget(self.load_preset_button)
 
         layout.addLayout(preset_layout)
 
         # Status label
-        self.status_label = QLabel("Status: Stopped")
-        # Messages can hold a route's name, which is the user's text and never markup.
-        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        # Plain text, with the whole message in its tooltip.
+        self.status_label = StatusLine("Status: Stopped")
         layout.addWidget(self.status_label)
 
     # --- routes --------------------------------------------------------------------
@@ -147,7 +174,7 @@ class MainWindow(QMainWindow):
         panel.controls_changed.connect(self.on_controls_changed)
         panel.show_all_toggled.connect(self.set_show_all_devices)
         panel.refresh_requested.connect(self.on_refresh_devices)
-        panel.shortcut_owner = lambda sequence: self.shortcut_owner(sequence, panel)
+        panel.shortcut_owner = self.shortcut_owner_for(panel)
         panel.populate_devices(self.devices(), self.show_all_devices)
         panel.route_name = ""  # none: the route is known by its number
         self.routes.append(panel)
@@ -223,6 +250,24 @@ class MainWindow(QMainWindow):
     def on_route_shown(self, index):
         self.show_matching_builtin_preset()
 
+    def shortcut_owner_for(self, panel):
+        """What a panel calls to learn which other route uses a shortcut.
+
+        It holds the window and the panel weakly. A reference from the panel back to the
+        window would put the window in a reference cycle, which only Python's garbage
+        collector frees: whenever it next runs, which may be while Qt is delivering an
+        event to that very window. Without one, a closed window is freed as soon as
+        nothing refers to it.
+        """
+        window = weakref.ref(self)
+        asking = weakref.ref(panel)
+
+        def owner(sequence):
+            found = window()
+            return found.shortcut_owner(sequence, asking()) if found is not None else None
+
+        return owner
+
     def shortcut_owner(self, sequence, asking):
         """Which other route uses a shortcut, by name, or None."""
         for index, panel in enumerate(self.routes):
@@ -264,29 +309,204 @@ class MainWindow(QMainWindow):
         """Reset all filter settings of the route shown to their default values."""
         self.route.apply_preset({**NEUTRAL, **SESSION_DEFAULTS})
 
-    def on_builtin_preset_chosen(self, index):
-        """Apply the built-in preset picked from the list to the route shown."""
-        name = self.preset_combo.itemText(index)
-        self.route.apply_preset(BUILT_IN[name])
-        self.status_label.setText(f"Status: Preset applied: {name}")
+    def on_preset_chosen(self, index):
+        """Apply the preset picked from the list to the route shown: a built-in one, or one of the user's."""
+        if index < len(BUILT_IN):
+            name = self.preset_combo.itemText(index)
+            self.route.apply_preset(BUILT_IN[name])
+            self.status_label.setText(f"Status: Preset applied: {name}")
+            return
+        entry = self.library_entry(index)
+        if entry is None:
+            return
+        try:
+            # The file is read again, in case it was changed outside the app.
+            self.apply_to_route(presets.load(entry.path), f"Status: Preset applied: {entry.name}")
+        except presets.PresetError as e:
+            status = f'Status: Could not apply preset "{entry.name}": {e}'
+            # The file is left out of the list now, and that has just been said. Any other
+            # file left out that has not been named yet is named with it.
+            skipped = self.refresh_library()
+            others = [
+                note
+                for note in skipped
+                if note not in self.reported_skipped and not note.startswith(f"{entry.path.name}: ")
+            ]
+            if others:
+                status += f". Left out of the preset list: {'; '.join(others)}"
+            self.status_label.setText(status)
+            self.reported_skipped = skipped
+            return
+        self.last_library_name = entry.name
+        self.refresh_library(select=entry.name)
+
+    def apply_to_route(self, preset, status):
+        """Apply a preset to the route shown, and say so with whatever had to be changed.
+
+        Raises PresetError, and then nothing is applied.
+        """
+        panel = self.route
+        stream_settings = panel.stream_settings()
+        notes = panel.apply_preset(preset)
+        if self.audio_processor.running and panel.stream_settings() != stream_settings:
+            notes.append("buffer size and pitch voices take effect at the next start")
+        if notes:
+            status += f" ({'; '.join(notes)})"
+        self.status_label.setText(status)
 
     def show_matching_builtin_preset(self):
-        """Show in the list which built-in preset the route shown matches, if any."""
+        """Show in the list which preset the route shown matches, built-in or the user's own, or Custom.
+
+        The preset shown stays shown while it matches, since one of the user's may match a
+        built-in one, or another of the user's.
+        """
         if self.route is None:
             return
         current = self.route.get_preset()
+        matching = []
         for index in range(self.preset_combo.count()):
-            wanted = BUILT_IN[self.preset_combo.itemText(index)]
-            if all(current[name] == value for name, value in wanted.items()):
-                self.preset_combo.setCurrentIndex(index)
+            wanted = self.listed_effects(index)
+            if wanted and all(current.get(name) == value for name, value in wanted.items()):
+                matching.append(index)
+        if self.preset_combo.currentIndex() not in matching:
+            self.preset_combo.setCurrentIndex(matching[0] if matching else -1)
+
+    def listed_effects(self, index):
+        """The effect settings of the preset at an index of the list, or None for the line.
+
+        Like a built-in preset, one of the user's is in use whatever the session settings
+        (master switch, buffer size, pitch voices) are.
+        """
+        if index < len(BUILT_IN):
+            return BUILT_IN[self.preset_combo.itemText(index)]
+        entry = self.library_entry(index)
+        if entry is None:
+            return None
+        return {name: value for name, value in entry.values.items() if name not in SESSION_DEFAULTS}
+
+    # --- the user's presets ----------------------------------------------------------
+
+    def library_entry(self, index):
+        """The user's preset at an index of the list, or None for a built-in one, the line, or Custom."""
+        offset = index - len(BUILT_IN) - 1
+        return self.library[offset] if 0 <= offset < len(self.library) else None
+
+    def refresh_library(self, select=None):
+        """Read the presets folder again, and list its presets after the built-in ones, below a line.
+
+        The user's preset shown stays shown while it is there, unless `select` names another.
+        Returns a note for each file that is not listed.
+        """
+        shown = self.library_entry(self.preset_combo.currentIndex())
+        wanted = select if select is not None else shown.name if shown else None
+        self.library, skipped = presets.library(self.library_path, self.route.preset_fields())
+        while self.preset_combo.count() > len(BUILT_IN):
+            self.preset_combo.removeItem(self.preset_combo.count() - 1)
+        if self.library:
+            self.preset_combo.insertSeparator(len(BUILT_IN))
+            self.preset_combo.addItems([entry.name for entry in self.library])
+        names = [entry.name for entry in self.library]
+        if wanted in names:
+            self.preset_combo.setCurrentIndex(len(BUILT_IN) + 1 + names.index(wanted))
+        self.show_matching_builtin_preset()
+        self.update_library_actions()
+        return skipped
+
+    def report_skipped(self, skipped, said=None):
+        """Say which files of the presets folder are not in the list, and why."""
+        message = f"Left out of the preset list: {'; '.join(skipped)}"
+        self.status_label.setText(f"{said}. {message}" if said else f"Status: {message}")
+
+    def on_preset_list_opening(self):
+        """Read the presets folder again before the list opens: files may have changed there."""
+        skipped = self.refresh_library()
+        if skipped and skipped != self.reported_skipped:
+            self.report_skipped(skipped)
+        self.reported_skipped = skipped
+
+    def update_library_actions(self):
+        """Rename and Remove are for the user's own presets, so only while one is shown."""
+        self.manage_preset_button.setEnabled(self.library_entry(self.preset_combo.currentIndex()) is not None)
+
+    def on_save_to_library(self):
+        """Save the settings of the route shown among the user's presets, under a name.
+
+        Like a built-in preset, it holds the effects only: choosing it later leaves the
+        session settings (master switch, buffer size, pitch voices) as they are.
+        """
+        shown = self.library_entry(self.preset_combo.currentIndex())
+        offered = shown.name if shown else self.last_library_name
+        text, ok = QInputDialog.getText(self, "Save to My Presets", "Name:", QLineEdit.EchoMode.Normal, offered)
+        if not ok:
+            return
+        try:
+            name = presets.library_name(text)
+            existing = presets.library_file(self.library_path, name)
+        except presets.PresetError as e:
+            self.status_label.setText(f"Status: Could not save preset: {e}")
+            return
+        if existing is not None:
+            name = existing.stem.strip()
+            question = f'Replace your preset "{name}" with the settings of the route shown?'
+            if not self.confirm("Replace Preset", question):
                 return
-        self.preset_combo.setCurrentIndex(-1)
+        effects = {key: value for key, value in self.route.get_preset().items() if key not in SESSION_DEFAULTS}
+        try:
+            presets.save_to_library(self.library_path, name, effects)
+        except presets.PresetError as e:
+            self.status_label.setText(f"Status: Could not save preset: {e}")
+            return
+        self.last_library_name = name
+        self.refresh_library(select=name)
+        self.status_label.setText(f"Status: Preset saved: {name}")
+
+    def on_rename_preset(self):
+        """Give the user's preset shown another name."""
+        entry = self.library_entry(self.preset_combo.currentIndex())
+        if entry is None:
+            return
+        text, ok = QInputDialog.getText(self, "Rename Preset", "New name:", QLineEdit.EchoMode.Normal, entry.name)
+        if not ok:
+            return
+        try:
+            name = presets.library_name(text)
+            presets.rename(entry.path, name)
+        except presets.PresetError as e:
+            self.status_label.setText(f"Status: Could not rename preset: {e}")
+            return
+        if self.last_library_name == entry.name:
+            self.last_library_name = name
+        self.refresh_library(select=name)
+        self.status_label.setText(f'Status: Preset "{entry.name}" renamed to "{name}"')
+
+    def on_remove_preset(self):
+        """Delete the user's preset shown, once the user has said so."""
+        entry = self.library_entry(self.preset_combo.currentIndex())
+        if entry is None:
+            return
+        question = f'Remove your preset "{entry.name}"? Its file is deleted. The settings of the routes stay as they are.'
+        if not self.confirm("Remove Preset", question):
+            return
+        try:
+            presets.remove(entry.path)
+        except presets.PresetError as e:
+            self.status_label.setText(f"Status: Could not remove preset: {e}")
+            return
+        if self.last_library_name == entry.name:
+            self.last_library_name = ""
+        self.refresh_library()
+        self.status_label.setText(f"Status: Preset removed: {entry.name}")
+
+    def confirm(self, title, question):
+        """Ask the user a yes-or-no question. True for yes."""
+        return QMessageBox.question(self, title, question) == QMessageBox.StandardButton.Yes
 
     def on_save_preset(self):
         """Save the settings of the route shown to a JSON file."""
-        path, _ = QFileDialog.getSaveFileName(self, "Save Preset", "", "JSON Files (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save Preset", self.preset_folder, "JSON Files (*.json)")
         if not path:
             return
+        self.preset_folder = str(Path(path).parent)
         try:
             presets.save(path, self.route.get_preset())
         except presets.PresetError as e:
@@ -296,24 +516,14 @@ class MainWindow(QMainWindow):
 
     def on_load_preset(self):
         """Load settings from a JSON file into the route shown."""
-        path, _ = QFileDialog.getOpenFileName(self, "Load Preset", "", "JSON Files (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, "Load Preset", self.preset_folder, "JSON Files (*.json)")
         if not path:
             return
-        panel = self.route
-        stream_settings = panel.stream_settings()
+        self.preset_folder = str(Path(path).parent)
         try:
-            notes = panel.apply_preset(presets.load(path))
+            self.apply_to_route(presets.load(path), "Status: Preset loaded")
         except presets.PresetError as e:
             self.status_label.setText(f"Status: Could not load preset: {e}")
-            return
-
-        if self.audio_processor.running and panel.stream_settings() != stream_settings:
-            notes.append("buffer size and pitch voices take effect at the next start")
-        status = "Status: Preset loaded"
-        if notes:
-            status += f" ({'; '.join(notes)})"
-        self.status_label.setText(status)
-        self.status_label.setToolTip(status)
 
     # --- running -------------------------------------------------------------------
 
@@ -386,6 +596,9 @@ class MainWindow(QMainWindow):
 
         several = len(routes) > 1
         self.set_show_all_devices(show_all)
+        folder = saved.get("preset_folder")
+        if isinstance(folder, str):
+            self.preset_folder = folder
         while len(self.routes) < len(routes):
             self.add_route()
         notes = []
@@ -412,10 +625,7 @@ class MainWindow(QMainWindow):
         selected = saved.get("selected_route")
         self.tabs.setCurrentIndex(selected if settings.is_count(selected) and selected < len(routes) else 0)
         if notes:
-            status = f"Status: Stopped ({'; '.join(notes)})"
-            self.status_label.setText(status)
-            # The notes can name a route, and a name is the user's text.
-            self.status_label.setToolTip(plain_tooltip(status))
+            self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})")
 
     def save_settings(self):
         """Remember the routes and their settings for the next session."""
@@ -436,6 +646,8 @@ class MainWindow(QMainWindow):
             "show_all_devices": self.show_all_devices,
             "routes": routes,
             "selected_route": self.tabs.currentIndex(),
+            # Where the preset file dialogs open
+            "preset_folder": self.preset_folder,
             # Versions from before there were routes read these four, and so still
             # find the first route.
             "input_device": routes[0]["input_device"],
