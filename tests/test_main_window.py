@@ -853,6 +853,92 @@ def test_a_selected_device_removed_while_stopped_is_named_with_what_replaces_it(
     )
 
 
+EARPHONE = device("Headset Earphone", WASAPI, inputs=0, outputs=2)
+
+
+def test_a_device_removed_and_plugged_in_again_while_stopped_is_selected_again(window):
+    window.route.output.device.setCurrentIndex(1)
+    FakePyAudio.devices = without(CABLE)
+    window.on_devices_changed()
+    assert window.route.output.device.currentText() == "Speakers (Realtek)"
+
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    window.on_devices_changed()
+
+    assert window.route.output.device.currentText() == CABLE
+    assert window.status_label.text() == (
+        f'Status: Devices changed (plugged in: "{CABLE}"; the output device, "{CABLE}", is back and selected again)'
+    )
+
+
+def test_a_device_chosen_since_is_kept_when_the_removed_one_is_back(window):
+    window.route.output.device.setCurrentIndex(1)
+    FakePyAudio.devices = [*without(CABLE), EARPHONE]
+    window.on_devices_changed()
+    output = window.route.output.device
+    output.setCurrentIndex(output.findText("Headset Earphone"))
+
+    FakePyAudio.devices = [*DEFAULT_DEVICES, EARPHONE]
+    window.on_devices_changed()
+
+    assert output.currentText() == "Headset Earphone"
+    assert window.status_label.text() == f'Status: Devices changed (plugged in: "{CABLE}")'
+
+
+def test_refresh_selects_a_removed_device_again_once_it_is_back(window):
+    window.route.output.device.setCurrentIndex(1)
+    FakePyAudio.devices = without(CABLE)
+    window.route.refresh_devices_button.click()
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+
+    window.route.refresh_devices_button.click()
+
+    assert window.route.output.device.currentText() == CABLE
+    assert window.status_label.text() == (
+        f'Status: Found 1 input and 2 output devices (the output device, "{CABLE}", is back and selected again)'
+    )
+
+
+def test_a_device_given_up_on_is_selected_again_once_it_is_back(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+    window.on_stop()
+    assert window.route.output.device.currentText() == "Speakers (Realtek)"
+
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    window.on_devices_changed()
+
+    assert window.route.output.device.currentText() == CABLE
+
+
+def test_closing_remembers_a_removed_device_rather_than_what_replaced_it(window, settings_path):
+    window.route.output.device.setCurrentIndex(1)
+    chosen = window.route.output.identity()
+    FakePyAudio.devices = without(CABLE)
+    window.on_devices_changed()
+    assert window.route.output.device.currentText() == "Speakers (Realtek)"
+
+    window.close()
+
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved["routes"][0]["output_device"] == chosen
+
+
+def test_starting_on_what_replaced_a_device_makes_it_the_choice(window):
+    window.route.output.device.setCurrentIndex(1)
+    FakePyAudio.devices = without(CABLE)
+    window.on_devices_changed()
+    window.on_start()
+    window.on_stop()
+
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    window.on_devices_changed()
+
+    assert window.route.output.device.currentText() == "Speakers (Realtek)"
+
+
 def test_a_change_to_no_listed_device_is_not_mentioned(window):
     FakePyAudio.devices = [*DEFAULT_DEVICES, device("Line In (MME)", MME, inputs=2, outputs=0)]
 

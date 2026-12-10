@@ -93,6 +93,12 @@ class MainWindow(QMainWindow):
         self.device_watch.changed.connect(self.on_devices_changed)
         self.devices_changed = False
 
+        # Per device list (DevicePicker), a device the user chose that went away while audio
+        # was stopped, or that a wait for a lost device gave up on: its identity, channel and
+        # name, and the identity of the device the list selected in its place. It is selected
+        # again once it is back, while the list still shows that stand-in.
+        self.stand_ins = {}
+
         # One panel per route of the engine, in the same order.
         self.routes = []
         self.show_all_devices = False
@@ -237,6 +243,8 @@ class MainWindow(QMainWindow):
         self.audio_processor.remove_route(panel.route)
         self.tabs.removeTab(index)
         panel.close_shortcut()
+        for picker in (panel.input, panel.output):
+            self.stand_ins.pop(picker, None)
         panel.deleteLater()
         self.name_routes()
 
@@ -343,8 +351,7 @@ class MainWindow(QMainWindow):
 
     def on_refresh_devices(self):
         """Look for devices that were plugged in or removed since the lists were built."""
-        self.audio_processor.refresh_devices()
-        lost = self.populate_devices()
+        lost = self.relist_devices()
         devices = self.devices()
         inputs = sum(d.is_input for d in devices)
         outputs = sum(d.is_output for d in devices)
@@ -360,8 +367,7 @@ class MainWindow(QMainWindow):
         device that is gone, as populate_devices does. Only while no stream is open.
         """
         before = {device.identity: device.name for device in self.devices()}
-        self.audio_processor.refresh_devices()
-        lost = self.populate_devices()
+        lost = self.relist_devices()
         after = {device.identity: device.name for device in self.devices()}
         notes = []
         added = [f'"{name}"' for identity, name in after.items() if identity not in before]
@@ -371,6 +377,45 @@ class MainWindow(QMainWindow):
         if removed:
             notes.append(f"removed: {', '.join(removed)}")
         return notes + lost
+
+    def device_pickers(self):
+        """Every device list: (route index, "input" or "output", its DevicePicker)."""
+        for index, panel in enumerate(self.routes):
+            for side, picker in (("input", panel.input), ("output", panel.output)):
+                yield index, side, picker
+
+    def relist_devices(self):
+        """Look for devices again and fill the lists. Returns notes for the status line.
+
+        A selected device that is not listed any more is replaced by the first one, as
+        populate_devices does, and remembered in `stand_ins`. A remembered device that is
+        listed again is selected again, as long as its list still shows what replaced it: a
+        device the user picked since counts instead. Only while no stream is open.
+        """
+        shown = {
+            picker: (picker.identity(), picker.channel.currentData(), picker.device.currentText())
+            for _, _, picker in self.device_pickers()
+        }
+        self.audio_processor.refresh_devices()
+        notes = self.populate_devices()
+        several = len(self.routes) > 1
+        for index, side, picker in self.device_pickers():
+            identity, channel, name = shown[picker]
+            chosen = self.stand_ins.pop(picker, None)
+            if chosen is not None and chosen[3] != identity:
+                chosen = None  # the user picked another device since
+            if chosen is None:
+                if identity is not None and picker.identity() != identity:
+                    self.stand_ins[picker] = (identity, channel, name, picker.identity())
+                continue
+            picker.restore(chosen[0], chosen[1])
+            if picker.identity() == chosen[0]:
+                of_route = f" of {self.route_label(index)}" if several else ""
+                notes.append(f'the {side} device{of_route}, "{chosen[2]}", is back and selected again')
+            else:
+                # Still away. What stands in for it may have changed too.
+                self.stand_ins[picker] = (*chosen[:3], picker.identity())
+        return notes
 
     def on_devices_changed(self):
         """Windows says devices were plugged in or removed."""
@@ -652,7 +697,12 @@ class MainWindow(QMainWindow):
         self.show_running("Status: Running")
 
     def show_running(self, status):
-        """Show that audio runs: watch the streams, lock what cannot change, count dropouts from zero."""
+        """Show that audio runs: watch the streams, lock what cannot change, count dropouts from zero.
+
+        Starting on what the lists show makes those devices the choice: no device that went
+        away is put back in their place any more.
+        """
+        self.stand_ins.clear()
         self.stream_watch.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
@@ -684,7 +734,17 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})" if notes else "Status: Stopped")
 
     def stop_audio(self):
-        """Stop the streams and any wait for a lost device, and unlock the controls."""
+        """Stop the streams and any wait for a lost device, and unlock the controls.
+
+        Giving up a wait remembers each chosen device whose list shows another in its place,
+        so that it is selected again once it is back (`relist_devices()`).
+        """
+        if self.reconnect_timer.isActive():
+            for panel, wanted in zip(self.routes, self.reconnect_wanted):
+                for side, picker in (("input", panel.input), ("output", panel.output)):
+                    identity, channel, name = wanted[side]
+                    if picker.identity() != identity:
+                        self.stand_ins[picker] = (identity, channel, name, picker.identity())
         self.stream_watch.stop()
         self.reconnect_timer.stop()
         self.reconnect_notes = []
@@ -884,8 +944,8 @@ class MainWindow(QMainWindow):
     def save_settings(self):
         """Remember the routes and their settings for the next session.
 
-        While a lost device is waited for, a list may show another device in its place: the
-        devices the user chose are the ones remembered.
+        While a lost device is waited for, or after one went away (`stand_ins`), a list may
+        show another device in its place: the devices the user chose are the ones remembered.
         """
         waiting = self.reconnect_timer.isActive()
         routes = []
@@ -893,10 +953,13 @@ class MainWindow(QMainWindow):
             if waiting:
                 chosen = self.reconnect_wanted[index]
             else:
-                chosen = {
-                    side: (picker.identity(), picker.channel.currentData(), "")
-                    for side, picker in (("input", panel.input), ("output", panel.output))
-                }
+                chosen = {}
+                for side, picker in (("input", panel.input), ("output", panel.output)):
+                    stand_in = self.stand_ins.get(picker)
+                    if stand_in is not None and stand_in[3] == picker.identity():
+                        chosen[side] = stand_in[:3]
+                    else:
+                        chosen[side] = (picker.identity(), picker.channel.currentData(), "")
             routes.append(
                 {
                     "name": panel.route_name,
