@@ -663,8 +663,17 @@ class MainWindow(QMainWindow):
         return self.audio_processor.running or self.reconnect_timer.isActive()
 
     def on_stop(self):
-        """Stop audio processing, or stop waiting for a lost device to come back."""
-        notes = self.reconnect_notes if self.reconnect_timer.isActive() else []
+        """Stop audio processing, or stop waiting for a lost device to come back.
+
+        Giving up looks for the devices once more, so that each list shows the device the
+        user chose wherever it is back, and says which are not. Otherwise a list could keep
+        another device in place of one that came back since the last attempt.
+        """
+        notes = []
+        if self.reconnect_timer.isActive():
+            missing, notes = self.find_chosen_devices()
+            if not missing:
+                notes = self.reconnect_notes  # every device is back, but starting failed
         self.stop_audio()
         if self.devices_changed:
             self.devices_changed = False
@@ -727,21 +736,7 @@ class MainWindow(QMainWindow):
         if self.closed:
             return
         self.reconnect_attempts += 1
-        self.audio_processor.refresh_devices()
-        self.populate_devices()
-        several = len(self.routes) > 1
-        missing = []
-        notes = []
-        for index, (panel, wanted) in enumerate(zip(self.routes, self.reconnect_wanted)):
-            of_route = f" of {self.route_label(index)}" if several else ""
-            for side, picker in (("input", panel.input), ("output", panel.output)):
-                identity, channel, shown = wanted[side]
-                if picker.restore(identity, channel):
-                    continue
-                missing.append(shown)
-                now = picker.device.currentText()
-                instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
-                notes.append(f'the {side} device{of_route}, "{shown}", is not back: {instead}')
+        missing, notes = self.find_chosen_devices()
 
         problem = None
         if not missing:
@@ -775,6 +770,29 @@ class MainWindow(QMainWindow):
             self.status_label.setText(
                 f"Status: Could not reconnect yet ({problem}); trying again, press Stop to give up"
             )
+
+    def find_chosen_devices(self):
+        """Look for devices again, and put each list back on the device and channel chosen before the loss.
+
+        Returns the names of the devices that are not back, and a note on each for the
+        status line. Only while no stream is open.
+        """
+        self.audio_processor.refresh_devices()
+        self.populate_devices()
+        several = len(self.routes) > 1
+        missing = []
+        notes = []
+        for index, (panel, wanted) in enumerate(zip(self.routes, self.reconnect_wanted)):
+            of_route = f" of {self.route_label(index)}" if several else ""
+            for side, picker in (("input", panel.input), ("output", panel.output)):
+                identity, channel, shown = wanted[side]
+                if picker.restore(identity, channel):
+                    continue
+                missing.append(shown)
+                now = picker.device.currentText()
+                instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
+                notes.append(f'the {side} device{of_route}, "{shown}", is not back: {instead}')
+        return missing, notes
 
     def set_locked(self, locked):
         """Lock what cannot change while audio is running: devices, stream settings, the routes."""
@@ -842,19 +860,32 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})")
 
     def save_settings(self):
-        """Remember the routes and their settings for the next session."""
-        routes = [
-            {
-                "name": panel.route_name,
-                "input_device": panel.input.identity(),
-                "input_channel": panel.input.channel.currentData(),
-                "output_device": panel.output.identity(),
-                "output_channel": panel.output.channel.currentData(),
-                "shortcut": panel.hotkey.sequence.toString(QKeySequence.SequenceFormat.PortableText),
-                "preset": panel.get_preset(),
-            }
-            for panel in self.routes
-        ]
+        """Remember the routes and their settings for the next session.
+
+        While a lost device is waited for, a list may show another device in its place: the
+        devices the user chose are the ones remembered.
+        """
+        waiting = self.reconnect_timer.isActive()
+        routes = []
+        for index, panel in enumerate(self.routes):
+            if waiting:
+                chosen = self.reconnect_wanted[index]
+            else:
+                chosen = {
+                    side: (picker.identity(), picker.channel.currentData(), "")
+                    for side, picker in (("input", panel.input), ("output", panel.output))
+                }
+            routes.append(
+                {
+                    "name": panel.route_name,
+                    "input_device": chosen["input"][0],
+                    "input_channel": chosen["input"][1],
+                    "output_device": chosen["output"][0],
+                    "output_channel": chosen["output"][1],
+                    "shortcut": panel.hotkey.sequence.toString(QKeySequence.SequenceFormat.PortableText),
+                    "preset": panel.get_preset(),
+                }
+            )
         data = {
             "version": 2,
             "show_all_devices": self.show_all_devices,

@@ -684,6 +684,51 @@ def test_stop_gives_up_waiting_and_says_what_is_missing(window):
     assert window.route.output.device.isEnabled()
 
 
+def test_stop_while_waiting_puts_each_list_back_on_a_device_that_is_back(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+    window.try_reconnect()
+    assert window.route.output.device.currentText() == "Speakers (Realtek)"
+    FakePyAudio.devices = list(DEFAULT_DEVICES)  # back since the last attempt
+
+    window.on_stop()
+
+    assert not window.audio_processor.running
+    assert window.route.output.device.currentText() == CABLE
+    assert window.status_label.text() == "Status: Stopped"
+
+
+def test_stop_before_the_first_attempt_says_what_is_missing(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+
+    window.on_stop()
+
+    assert window.status_label.text() == (
+        f'Status: Stopped (the output device, "{CABLE}", is not back: "Speakers (Realtek)" is selected in its place)'
+    )
+
+
+def test_closing_while_waiting_remembers_the_device_that_went_away(window, settings_path):
+    window.route.output.device.setCurrentIndex(1)
+    chosen = window.route.output.identity()
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+    window.try_reconnect()
+    assert window.route.output.device.currentText() == "Speakers (Realtek)"
+
+    window.close()
+
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved["routes"][0]["output_device"] == chosen
+    assert saved["output_device"] == chosen
+
+
 def test_waiting_ends_after_a_while(window):
     window.route.output.device.setCurrentIndex(1)
     window.on_start()
