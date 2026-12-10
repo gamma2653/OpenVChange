@@ -423,7 +423,7 @@ class MainWindow(QMainWindow):
             return
         if self.reconnect_timer.isActive():
             self.reconnect_timer.start()  # the next attempt counts from this one
-            self.try_reconnect()
+            self.try_reconnect(counted=False)
             return
         if self.audio_processor.running:
             self.devices_changed = True  # PortAudio cannot look while a stream is open
@@ -794,17 +794,20 @@ class MainWindow(QMainWindow):
         self.reconnect_timer.start()
         self.status_label.setText(f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up")
 
-    def try_reconnect(self):
+    def try_reconnect(self, counted=True):
         """Look for the devices again, and start once every route has its own devices back.
 
         A route is only started on the devices it had. A list that had to select another
         device in place of a lost one is set back as soon as that one is listed again, and
         until then nothing starts: the voice must not go somewhere the user did not choose.
-        Gives up after RECONNECT_ATTEMPTS.
+        Gives up after RECONNECT_ATTEMPTS timed tries. A try made at once on a device change
+        is extra (`counted` False): it does not count, so a burst of changes cannot end the
+        wait before RECONNECT_ATTEMPTS * RECONNECT_MS.
         """
         if self.closed:
             return
-        self.reconnect_attempts += 1
+        if counted:
+            self.reconnect_attempts += 1
         missing, notes = self.find_chosen_devices()
 
         problem = None

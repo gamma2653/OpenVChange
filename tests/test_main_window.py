@@ -808,6 +808,25 @@ def test_a_device_change_while_waiting_tries_at_once(window):
     assert devices_of(window) == ("Microphone (USB Audio)", CABLE)
 
 
+def test_a_device_change_while_waiting_does_not_shorten_the_wait(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+    for _ in range(RECONNECT_ATTEMPTS - 1):
+        window.try_reconnect()
+
+    window.on_devices_changed()  # something else was plugged in or removed
+
+    assert window.reconnect_timer.isActive()
+    assert window.status_label.text() == f'Status: Waiting for "{CABLE}" to come back; press Stop to give up'
+
+    window.try_reconnect()
+
+    assert not window.reconnect_timer.isActive()
+    assert not window.audio_processor.running
+
+
 def test_dropouts_are_shown_on_the_route_they_happen_on(window):
     assert window.route.dropouts_label.text() == "0"
     window.on_start()
