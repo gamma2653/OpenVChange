@@ -38,6 +38,10 @@ class Link:
     link adds. If the queue runs empty anyway, the read is padded with silence and the
     link waits for `target` samples again. If nobody reads, the oldest audio is dropped.
 
+    `gaps` counts the times the audio skipped once it was flowing: a read that ran dry,
+    or audio dropped because nobody read it. Audio dropped before anything was played is
+    not a gap.
+
     `write` and `read` may be called from different threads.
     """
 
@@ -60,6 +64,7 @@ class Link:
         self.flowing = False
         self.usual_fill = 0.0
         self.correction = 0  # extra samples taken per read: -1, 0, or 1
+        self.gaps = 0
         self.lock = threading.Lock()
 
     def write(self, data: npt.NDArray[np.floating]) -> None:
@@ -67,6 +72,8 @@ class Link:
         data = np.asarray(data, dtype=np.float32)[-self.capacity :]
         with self.lock:
             if self.fill + len(data) > self.capacity:
+                if self.flowing:
+                    self.gaps += 1
                 self._drop(max(self.fill + len(data) - self.capacity, self.fill - self.target))
             self.samples[self.fill : self.fill + len(data)] = data
             self.fill += len(data)
@@ -76,6 +83,8 @@ class Link:
         with self.lock:
             if self.fill > self.most:
                 # The reader stood still for a while. Catch up at once, not sample by sample.
+                if self.flowing:
+                    self.gaps += 1
                 self._drop(self.fill - self.target)
                 self.flowing = False
             if not self.flowing:
@@ -95,6 +104,7 @@ class Link:
 
             taken = count + self.correction
             if self.fill < taken:
+                self.gaps += 1
                 out = np.zeros(count, dtype=np.float32)
                 out[: self.fill] = self.samples[: self.fill]
                 self.fill = 0

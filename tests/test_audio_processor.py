@@ -414,39 +414,49 @@ def test_restart_clears_a_processing_failure(qapp):
 
 # --- a device that goes away -------------------------------------------------------
 
-STOPPED = (
-    "Microphone (USB Audio) and Speakers (Realtek) stopped responding. "
-    "A device may have been unplugged or changed: press Refresh, then Start."
-)
+DEVICES = "Microphone (USB Audio) and Speakers (Realtek)"
 
 
-def watched_processor(qapp) -> tuple[AudioProcessor, list[str]]:
+def watched_processor(qapp) -> tuple[AudioProcessor, list[str], list[str]]:
     p = started_processor()
-    errors = []
+    lost, errors = [], []
+    p.stream_lost.connect(lost.append)
     p.error_occurred.connect(errors.append)
-    return p, errors
+    return p, lost, errors
 
 
 def test_streams_that_run_are_left_alone(qapp):
-    p, errors = watched_processor(qapp)
+    p, lost, errors = watched_processor(qapp)
     p.check_streams()
+    assert lost == []
     assert errors == []
     assert not p.failed
 
 
 def test_a_stream_that_stops_by_itself_is_reported_once_with_its_devices(qapp):
-    p, errors = watched_processor(qapp)
+    p, lost, errors = watched_processor(qapp)
     p.pa.streams[0].started = False  # as PortAudio leaves a stream whose device was unplugged
 
     p.check_streams()
     p.check_streams()
 
-    assert errors == [STOPPED]
+    assert lost == [DEVICES]
+    assert errors == []  # not a processing error: the window waits for the device
     assert p.failed
 
 
+def test_a_lost_stream_leaves_everything_silent(qapp):
+    p, _, _ = watched_processor(qapp)
+    stream = p.pa.streams[0]
+    stream.started = False
+    p.check_streams()
+    voice = to_pcm(sine(300.0, 0.5, seconds=0.1))[:1024].tobytes()
+
+    assert stream.feed(voice) == b"\x00" * len(voice)
+
+
 def test_a_stream_that_cannot_say_whether_it_runs_counts_as_stopped(qapp):
-    p, errors = watched_processor(qapp)
+    p, lost, _ = watched_processor(qapp)
 
     def gone():
         raise OSError("Unanticipated host error", -9999)
@@ -455,18 +465,101 @@ def test_a_stream_that_cannot_say_whether_it_runs_counts_as_stopped(qapp):
 
     p.check_streams()
 
-    assert errors == [STOPPED]
+    assert lost == [DEVICES]
 
 
 def test_streams_are_not_checked_while_stopped(qapp):
-    p, errors = watched_processor(qapp)
+    p, lost, errors = watched_processor(qapp)
     stream = p.pa.streams[0]
     p.stop()
 
     p.check_streams()
 
     assert not stream.started
+    assert lost == []
     assert errors == []
+
+
+def test_a_stream_is_not_reported_lost_after_a_processing_failure(qapp):
+    p, lost, errors = watched_processor(qapp)
+    p.fail(RuntimeError("filter blew up"))
+    p.pa.streams[0].started = False
+
+    p.check_streams()
+
+    assert lost == []
+    assert errors == ["filter blew up"]
+
+
+# --- dropouts ----------------------------------------------------------------------
+
+SILENT_BUFFER = bytes(2 * 1024)
+
+
+@pytest.mark.parametrize(
+    "flag", [pyaudio.paInputUnderflow, pyaudio.paInputOverflow, pyaudio.paOutputUnderflow, pyaudio.paOutputOverflow]
+)
+def test_a_buffer_portaudio_flags_as_a_dropout_is_counted(flag):
+    p = started_processor()
+    p.pa.streams[0].feed(SILENT_BUFFER, status=flag)
+    assert p.dropouts(p.routes[0]) == 1
+
+
+def test_a_buffer_with_several_flags_is_one_dropout():
+    p = started_processor()
+    p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paInputOverflow | pyaudio.paOutputUnderflow)
+    assert p.dropouts(p.routes[0]) == 1
+
+
+def test_priming_the_output_is_not_a_dropout():
+    p = started_processor()
+    p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paPrimingOutput)
+    p.pa.streams[0].feed(SILENT_BUFFER)
+    assert p.dropouts(p.routes[0]) == 0
+
+
+def test_dropouts_add_up():
+    p = started_processor()
+    for _ in range(3):
+        p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
+    p.pa.streams[0].feed(SILENT_BUFFER)
+    assert p.dropouts(p.routes[0]) == 3
+
+
+def test_dropouts_are_not_counted_while_stopped_or_after_a_failure(qapp):
+    p = started_processor()
+    p.running = False
+    p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
+    assert p.dropouts(p.routes[0]) == 0
+
+    p.running = True
+    p.fail(RuntimeError("filter blew up"))
+    p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
+    assert p.dropouts(p.routes[0]) == 0
+
+
+def test_dropouts_are_kept_after_stop_and_count_from_zero_at_each_start():
+    p = started_processor()
+    p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
+
+    p.stop()
+    assert p.dropouts(p.routes[0]) == 1
+
+    p.start()
+    assert p.dropouts(p.routes[0]) == 0
+
+
+@pytest.mark.parametrize("failure", ["open_error", "start_error"])
+def test_a_start_that_fails_keeps_the_dropouts_of_the_last_run(failure):
+    p = started_processor()
+    p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
+    p.stop()
+    setattr(FakePyAudio, failure, OSError(-9985, "Device unavailable"))
+
+    with pytest.raises(AudioStartError):
+        p.start()
+
+    assert p.dropouts(p.routes[0]) == 1
 
 
 def test_bypass_still_passes_audio_through_untouched(qapp):
