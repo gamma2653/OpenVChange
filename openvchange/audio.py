@@ -249,6 +249,9 @@ class AudioProcessor(QObject):
         channels down, or plays the one on all of them, as it sees fit. Otherwise all it
         has, and the picking is done here. Some devices with more than two channels
         refuse to be opened with one; those are opened with all of theirs as well.
+
+        One channel is tried at the usual rates and at the rate the device is set to,
+        which may be the only one it takes (WASAPI in shared mode).
         """
         info = self.pa.get_device_info_by_index(device)
         available = int(info["maxInputChannels" if is_input else "maxOutputChannels"])
@@ -256,7 +259,8 @@ class AudioProcessor(QObject):
             if channel is not None and channel >= available:
                 side = "input" if is_input else "output"
                 raise AudioStartError(f"{info['name']} has no {side} channel {channel + 1}.")
-        if wanted == {None} and any(self.supports(device, is_input, 1, rate) for rate in SAMPLE_RATES):
+        rates = dict.fromkeys([*SAMPLE_RATES, round(float(info["defaultSampleRate"]))])
+        if wanted == {None} and any(self.supports(device, is_input, 1, rate) for rate in rates):
             return 1
         return max(available, 1)
 

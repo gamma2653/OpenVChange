@@ -88,6 +88,25 @@ def test_a_device_set_to_an_unusual_rate_is_opened_at_that_rate():
     assert p.effects.sample_rate == 192000
 
 
+def test_a_stereo_device_at_an_unusual_rate_still_gets_one_full_duplex_stream():
+    # Whether a device can be opened with one channel is asked at its own rate too, so
+    # it is not split into two linked streams for want of a usual rate.
+    FakePyAudio.devices = [
+        device("Mic", WASAPI, inputs=1, outputs=0, rates=(192000,)),
+        device("Speakers", WASAPI, inputs=0, outputs=2, rates=(192000,)),
+    ]
+    p = AudioProcessor()
+    p.routes[0].input_device = 0
+    p.routes[0].output_device = 1
+
+    p.start()
+
+    (stream,) = p.pa.streams
+    assert stream.kwargs["input"] and stream.kwargs["output"]
+    assert stream.kwargs["channels"] == 1
+    assert stream.kwargs["rate"] == 192000
+
+
 def test_devices_with_no_rate_in_common_are_refused_with_the_rate_of_each():
     FakePyAudio.devices = [
         device("Mic", WASAPI, inputs=1, outputs=0, rates=(88200,)),

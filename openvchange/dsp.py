@@ -66,6 +66,7 @@ def delay_buffer_size(sample_rate: int) -> int:
     """How many samples the delay line needs for the longest delay at a sample rate."""
     return int(DELAY_MAX_MS * sample_rate / 1000) + 1
 
+
 # Gain of a fully closed gate. Low enough to be inaudible, and finite so that the
 # gate takes the same time to open however long it has been closed.
 EXPANDER_FLOOR_DB = -80.0
