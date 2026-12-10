@@ -481,6 +481,24 @@ def test_a_device_or_channel_that_is_gone_is_named_by_its_route(qapp):
     w.close()
 
 
+@pytest.mark.parametrize("channel", [2, 2**31, 2**63, 10**30])
+def test_a_saved_channel_too_large_for_any_device_counts_as_gone(qapp, settings_path, channel):
+    w = MainWindow()
+    two_routes(w)
+    w.close()
+    saved = json.loads(settings_path.read_text())
+    saved["routes"][1]["input_channel"] = channel
+    settings_path.write_text(json.dumps(saved))
+
+    w = MainWindow()
+
+    assert w.status_label.text() == "Status: Stopped (the input device of route 2 used last time was not found)"
+    assert w.routes[1].input.device.currentText() == "Microphone (MME) [MME]"
+    assert w.routes[1].input.channel.currentText() == "All"
+    assert w.routes[1].output.channel.currentText() == "Ch 2"
+    w.close()
+
+
 def test_a_remembered_shortcut_that_is_now_taken_names_its_route(qapp, settings_path, fake_hotkeys):
     w = MainWindow()
     w.add_route()
