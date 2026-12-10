@@ -321,10 +321,17 @@ def library_files(folder: str | Path, name: str) -> list[Path]:
 def library_file(folder: str | Path, name: str) -> Path | None:
     """The file of the library preset with this name, whatever the case of its letters, or None.
 
-    Raises PresetError if the folder cannot be read.
+    Raises PresetError if the folder cannot be read, or if only a folder has the name: no
+    file can be written in its place.
     """
     found = library_files(folder, name)
-    return found[0] if found else None
+    for path in found:
+        # library() lists the first file of a name and passes over folders.
+        if path.is_file():
+            return path
+    if found:
+        raise PresetError(f'the presets folder holds a folder named "{found[0].name}"')
+    return None
 
 
 def save_to_library(folder: str | Path, name: str, preset: Mapping[str, Value]) -> Path:
@@ -350,8 +357,11 @@ def rename(path: str | Path, name: str) -> Path:
     """
     path = Path(path)
     others = [other for other in library_files(path.parent, name) if other.name != path.name]
+    taken = [other for other in others if other.is_file()]
+    if taken:
+        raise PresetError(f'there is already a preset named "{taken[0].stem.strip()}"')
     if others:
-        raise PresetError(f'there is already a preset named "{others[0].stem.strip()}"')
+        raise PresetError(f'the presets folder holds a folder named "{others[0].name}"')
     target = path.with_name(f"{name}{SUFFIX}")
     # By name, not by path: on Windows paths that differ only in case are equal.
     if target.name == path.name:

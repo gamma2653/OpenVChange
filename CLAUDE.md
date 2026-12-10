@@ -109,6 +109,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 **`openvchange/widgets.py`** - Widgets that Qt does not provide
 - `LevelMeter`: a peak meter on a decibel scale with peak hold and a clip light. Its drawing is tested by rendering it and reading pixels
 - `PresetList`: a `QComboBox` that emits `about_to_open` before its popup opens, so the window can read the presets folder again
+- `StatusLine`: the window's status line. Plain text, never markup, and `setText()` puts the whole message in the tooltip too, so a long message can be read and the tooltip never shows an earlier one
 
 **`openvchange/presets.py`** - Preset files
 - Reads, checks, and writes presets; no Qt

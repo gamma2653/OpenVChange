@@ -1,6 +1,5 @@
 """Main entry point for OpenVChange audio routing application."""
 
-import html
 import logging
 import sys
 import weakref
@@ -31,7 +30,7 @@ from openvchange.audio import AudioProcessor, AudioStartError
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.hotkey import HotkeyError
 from openvchange.route_panel import DEVICE_IDENTITY_ROLE, RoutePanel
-from openvchange.widgets import PresetList
+from openvchange.widgets import PresetList, StatusLine
 
 logger = logging.getLogger(__name__)
 
@@ -44,15 +43,6 @@ def clean_route_name(text):
     if not isinstance(text, str):
         return ""
     return " ".join(text.split())[:ROUTE_NAME_MAX].strip()
-
-
-def plain_tooltip(text):
-    """Tooltip text that shows exactly as given.
-
-    Unlike a label, a tooltip has no text format: Qt guesses, and takes text such as a route
-    named A<b>B</b> for markup. Escaped and marked as rich text, it is always shown as typed.
-    """
-    return f"<qt>{html.escape(text)}</qt>"
 
 
 class MainWindow(QMainWindow):
@@ -166,9 +156,8 @@ class MainWindow(QMainWindow):
         layout.addLayout(preset_layout)
 
         # Status label
-        self.status_label = QLabel("Status: Stopped")
-        # Messages can hold a route's name, which is the user's text and never markup.
-        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        # Plain text, with the whole message in its tooltip.
+        self.status_label = StatusLine("Status: Stopped")
         layout.addWidget(self.status_label)
 
     # --- routes --------------------------------------------------------------------
@@ -334,9 +323,19 @@ class MainWindow(QMainWindow):
             # The file is read again, in case it was changed outside the app.
             self.apply_to_route(presets.load(entry.path), f"Status: Preset applied: {entry.name}")
         except presets.PresetError as e:
-            self.status_label.setText(f'Status: Could not apply preset "{entry.name}": {e}')
-            # The file is left out of the list now, and that has just been said.
-            self.reported_skipped = self.refresh_library()
+            status = f'Status: Could not apply preset "{entry.name}": {e}'
+            # The file is left out of the list now, and that has just been said. Any other
+            # file left out that has not been named yet is named with it.
+            skipped = self.refresh_library()
+            others = [
+                note
+                for note in skipped
+                if note not in self.reported_skipped and not note.startswith(f"{entry.path.name}: ")
+            ]
+            if others:
+                status += f". Left out of the preset list: {'; '.join(others)}"
+            self.status_label.setText(status)
+            self.reported_skipped = skipped
             return
         self.last_library_name = entry.name
         self.refresh_library(select=entry.name)
@@ -353,13 +352,7 @@ class MainWindow(QMainWindow):
             notes.append("buffer size and pitch voices take effect at the next start")
         if notes:
             status += f" ({'; '.join(notes)})"
-        self.show_status(status)
-
-    def show_status(self, status):
-        """Show a status that may not fit the line, with all of it in the tooltip."""
         self.status_label.setText(status)
-        # The status can hold a route's name or text from a preset file, never markup.
-        self.status_label.setToolTip(plain_tooltip(status))
 
     def show_matching_builtin_preset(self):
         """Show in the list which preset the route shown matches, built-in or the user's own, or Custom.
@@ -422,7 +415,7 @@ class MainWindow(QMainWindow):
     def report_skipped(self, skipped, said=None):
         """Say which files of the presets folder are not in the list, and why."""
         message = f"Left out of the preset list: {'; '.join(skipped)}"
-        self.show_status(f"{said}. {message}" if said else f"Status: {message}")
+        self.status_label.setText(f"{said}. {message}" if said else f"Status: {message}")
 
     def on_preset_list_opening(self):
         """Read the presets folder again before the list opens: files may have changed there."""
@@ -632,8 +625,7 @@ class MainWindow(QMainWindow):
         selected = saved.get("selected_route")
         self.tabs.setCurrentIndex(selected if settings.is_count(selected) and selected < len(routes) else 0)
         if notes:
-            # The notes can name a route, and a name is the user's text.
-            self.show_status(f"Status: Stopped ({'; '.join(notes)})")
+            self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})")
 
     def save_settings(self):
         """Remember the routes and their settings for the next session."""

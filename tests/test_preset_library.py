@@ -260,6 +260,23 @@ def test_rename_never_replaces_another_preset(tmp_path):
     assert presets.load(tmp_path / "Other.json") == {"gain": 1}
 
 
+def test_a_folder_with_the_name_of_a_preset_file_is_never_written_over(tmp_path):
+    (tmp_path / "Robot.json").mkdir()
+    mine = write(tmp_path, "Mine.json", MINE)
+    problem = re.escape('the presets folder holds a folder named "Robot.json"')
+
+    with pytest.raises(PresetError, match=problem):
+        presets.library_file(tmp_path, "robot")
+    with pytest.raises(PresetError, match=problem):
+        presets.save_to_library(tmp_path, "Robot", {"gain": 2})
+    with pytest.raises(PresetError, match=problem):
+        presets.rename(mine, "Robot")
+
+    assert files(tmp_path) == ["Mine.json", "Robot.json"]
+    assert (tmp_path / "Robot.json").is_dir()
+    assert presets.load(mine) == MINE
+
+
 def test_a_file_that_cannot_be_renamed_is_reported(tmp_path):
     with pytest.raises(PresetError, match="the file could not be renamed"):
         presets.rename(tmp_path / "Gone.json", "Robot")
@@ -414,6 +431,21 @@ def test_a_preset_whose_file_went_bad_is_not_applied(window, folder):
     assert window.status_label.text() == "Status: Running"
 
 
+def test_a_failed_choice_also_names_other_files_left_out(window, folder):
+    write(folder, "Mine.json", "{ broken")
+    write(folder, "bad.json", "[1]")
+
+    choose(window, "Mine")
+
+    assert window.status_label.text() == (
+        'Status: Could not apply preset "Mine": the file is not valid JSON (line 1).'
+        " Left out of the preset list: bad.json: the file does not contain a preset"
+    )
+    window.status_label.setText("Status: Running")
+    window.on_preset_list_opening()
+    assert window.status_label.text() == "Status: Running"
+
+
 def test_files_that_cannot_be_used_are_reported_at_startup(qapp, folder):
     write(folder, "Mine.json", MINE)
     write(folder, "broken.json", "{ broken")
@@ -443,6 +475,19 @@ def test_the_status_tooltip_shows_names_and_notes_as_written(qapp, settings_path
     shown = QTextDocument()
     shown.setHtml(w.status_label.toolTip())
     assert shown.toPlainText() == expected
+    w.close()
+
+
+def test_the_status_tooltip_never_shows_an_earlier_message(qapp, folder):
+    write(folder, "broken.json", "{ broken")
+    w = MainWindow()
+    assert "broken.json" in w.status_label.toolTip()
+
+    w.route.status.emit("Status: Shortcut removed")
+
+    shown = QTextDocument()
+    shown.setHtml(w.status_label.toolTip())
+    assert shown.toPlainText() == "Status: Shortcut removed"
     w.close()
 
 
@@ -530,6 +575,20 @@ def test_a_name_that_cannot_be_used_is_refused(window, folder, monkeypatch):
     window.on_save_to_library()
     assert window.status_label.text() == 'Status: Could not save preset: "Neutral" is the name of a built-in preset'
     assert files(folder) == ["Mine.json", "Other.json"]
+
+
+def test_a_folder_in_the_place_of_a_preset_is_reported_and_left_alone(window, folder, monkeypatch):
+    (folder / "Robot.json").mkdir()
+    type_name(monkeypatch, "Robot")
+    asked = reply(monkeypatch, yes=True)
+
+    window.on_save_to_library()
+
+    assert asked == []
+    assert window.status_label.text() == (
+        'Status: Could not save preset: the presets folder holds a folder named "Robot.json"'
+    )
+    assert (folder / "Robot.json").is_dir()
 
 
 def test_saving_when_the_folder_cannot_be_listed_replaces_nothing(window, folder, monkeypatch):

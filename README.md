@@ -62,7 +62,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - **Enable Effects** switches the whole chain of a route off and passes its input through untouched
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**; each route can have one. Windows only
 - The routes, with their names, devices, settings, and shortcuts, are remembered between launches
-- Problems are shown in the status line: a device that could not be opened, a preset that could not be read, a shortcut that is already taken
+- Problems are shown in the status line: a device that could not be opened, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
 
 ## Recommended Setup: VB-Audio Virtual Cable
 
