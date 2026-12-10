@@ -135,6 +135,10 @@ def load(path: str | Path) -> object:
         return json.loads(text)
     except json.JSONDecodeError as e:
         raise PresetError(f"the file is not valid JSON (line {e.lineno})") from e
+    except (ValueError, RecursionError) as e:
+        # Valid JSON that Python will not hold: a number of thousands of digits, or lists
+        # nested thousands deep. Neither is a preset.
+        raise PresetError("the file does not contain a preset") from e
 
 
 def decode(data: bytes) -> str:

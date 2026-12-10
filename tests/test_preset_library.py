@@ -2,8 +2,10 @@
 
 import json
 import re
+import sys
 
 import pytest
+from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 from openvchange import presets
@@ -99,6 +101,17 @@ def test_a_file_with_only_session_settings_is_left_out(tmp_path):
 def test_a_file_too_large_to_be_a_preset_is_not_read(tmp_path):
     write(tmp_path, "huge.json", {"gain": 1, "padding": "x" * presets.LARGEST_FILE})
     assert presets.library(tmp_path, FIELDS) == ([], ["huge.json: the file is too large to be a preset"])
+
+
+def test_lists_nested_too_deep_for_python_are_left_out(tmp_path):
+    write(tmp_path, "deep.json", "[" * 20000 + "]" * 20000)
+    assert presets.library(tmp_path, FIELDS) == ([], ["deep.json: the file does not contain a preset"])
+
+
+@pytest.mark.skipif(not hasattr(sys, "get_int_max_str_digits"), reason="this Python reads numbers of any length")
+def test_a_number_too_long_for_python_is_left_out(tmp_path):
+    write(tmp_path, "long.json", '{"gain": ' + "9" * 5000 + "}")
+    assert presets.library(tmp_path, FIELDS) == ([], ["long.json: the file does not contain a preset"])
 
 
 def test_out_of_range_values_are_brought_into_range(tmp_path):
@@ -383,6 +396,25 @@ def test_files_that_cannot_be_used_are_reported_at_startup(qapp, folder):
     assert w.status_label.text() == (
         "Status: Stopped. Left out of the preset list: broken.json: the file is not valid JSON (line 1)"
     )
+    w.close()
+
+
+def test_the_status_tooltip_shows_names_and_notes_as_written(qapp, settings_path, folder):
+    write(folder, "bad.json", {"gain": "<i>loud</i>"})
+    name = "A<b>B</b>"
+    settings_path.write_text(json.dumps({"routes": [{}, {"name": name, "preset": {"gain": 500}}]}))
+
+    w = MainWindow()
+
+    expected = (
+        f"Status: Stopped (route \"{name}\": 'gain' was changed from 500 to 100 to fit its range)."
+        " Left out of the preset list: bad.json: 'gain' must be a whole number, not the text \"<i>loud</i>\""
+    )
+    assert w.status_label.text() == expected
+    # Read the tooltip as Qt reads it: as rich text.
+    shown = QTextDocument()
+    shown.setHtml(w.status_label.toolTip())
+    assert shown.toPlainText() == expected
     w.close()
 
 

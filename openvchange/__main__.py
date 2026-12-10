@@ -358,7 +358,8 @@ class MainWindow(QMainWindow):
     def show_status(self, status):
         """Show a status that may not fit the line, with all of it in the tooltip."""
         self.status_label.setText(status)
-        self.status_label.setToolTip(status)
+        # The status can hold a route's name or text from a preset file, never markup.
+        self.status_label.setToolTip(plain_tooltip(status))
 
     def show_matching_builtin_preset(self):
         """Show in the list which preset the route shown matches, built-in or the user's own, or Custom.
@@ -631,10 +632,8 @@ class MainWindow(QMainWindow):
         selected = saved.get("selected_route")
         self.tabs.setCurrentIndex(selected if settings.is_count(selected) and selected < len(routes) else 0)
         if notes:
-            status = f"Status: Stopped ({'; '.join(notes)})"
-            self.status_label.setText(status)
             # The notes can name a route, and a name is the user's text.
-            self.status_label.setToolTip(plain_tooltip(status))
+            self.show_status(f"Status: Stopped ({'; '.join(notes)})")
 
     def save_settings(self):
         """Remember the routes and their settings for the next session."""
