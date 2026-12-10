@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from openvchange.dsp import EffectsChain
 from tests.helpers import (
     SAMPLE_RATE,
     db,
@@ -168,6 +169,19 @@ def test_delay_shifts_the_signal_by_the_requested_time(delay_ms):
 
     assert not out[:shift].any()
     assert np.max(np.abs(out[shift:] - undelayed[: len(out) - shift])) <= 2 * LSB
+
+
+@pytest.mark.parametrize("sample_rate", [44100, 48000, 96000, 192000])
+def test_the_longest_delay_is_ten_seconds_at_every_sample_rate(sample_rate):
+    chain = EffectsChain(48000)
+    chain.set_sample_rate(sample_rate)  # as start() does once the rate is known, without a reset
+    chain.set_delay(10_000)
+    x = np.zeros(10 * sample_rate + 1000, dtype=np.float32)
+    x[0] = 0.5
+
+    out = chain.apply_delay(x)
+
+    assert np.flatnonzero(out).tolist() == [10 * sample_rate]
 
 
 # --- pitch ---------------------------------------------------------------------

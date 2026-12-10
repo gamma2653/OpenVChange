@@ -2,6 +2,7 @@
 
 import gc
 import json
+import time
 import weakref
 
 import pytest
@@ -520,6 +521,36 @@ def test_processing_failure_stops_the_stream_and_is_shown(window):
     assert stream.closed
     assert window.start_button.isEnabled()
     assert not window.stop_button.isEnabled()
+
+
+def test_a_device_that_goes_away_while_running_stops_audio_and_is_shown(qapp, window):
+    window.stream_watch.setInterval(1)
+    window.on_start()
+    assert window.stream_watch.isActive()
+    stream = window.audio_processor.pa.streams[0]
+
+    stream.started = False  # as PortAudio leaves a stream whose device was unplugged
+    deadline = time.monotonic() + 5.0
+    while window.audio_processor.running and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+
+    text = window.status_label.text()
+    assert text.startswith("Status: Stopped after an audio error: ")
+    assert text.endswith("stopped responding. A device may have been unplugged or changed: press Refresh, then Start.")
+    assert not window.audio_processor.running
+    assert stream.closed
+    assert window.start_button.isEnabled()
+    assert not window.stop_button.isEnabled()
+    assert not window.stream_watch.isActive()
+
+
+def test_streams_are_watched_only_while_running(window):
+    assert not window.stream_watch.isActive()
+    window.on_start()
+    assert window.stream_watch.isActive()
+    window.on_stop()
+    assert not window.stream_watch.isActive()
 
 
 def test_meters_follow_the_engine(window):

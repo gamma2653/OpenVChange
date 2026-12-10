@@ -54,7 +54,8 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - Any input and output device on the system can be used
 - Only WASAPI devices are listed by default, since that is the low-latency interface on Windows. **Show all devices** lists the others too
 - **Refresh** finds devices that were plugged in after the app was started
-- The sample rate is chosen to suit every device in use
+- The sample rate is chosen to suit every device in use, including a device set to a rate such as 88.2 or 192 kHz in Windows. If the devices have no rate in common, the status line says which rate each is set to. A device that cannot be opened at all, for example because another program holds it, is named with the reason
+- If a device is unplugged or stops while audio runs, audio stops and the status line names the device. Press **Refresh**, then **Start**
 
 ### Interface
 
@@ -62,7 +63,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - **Enable Effects** switches the whole chain of a route off and passes its input through untouched
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**; each route can have one. Windows only
 - The routes, with their names, devices, settings, and shortcuts, are remembered between launches
-- Problems are shown in the status line: a device that could not be opened, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
+- Problems are shown in the status line: a device that could not be opened or that stopped while running, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
 
 ## Recommended Setup: VB-Audio Virtual Cable
 
@@ -173,7 +174,7 @@ Versions below 1.0.0 are published as pre-releases. The workflow lives in `.gith
 
 | Parameter | Value |
 |-----------|-------|
-| Sample rate | The first of 48, 44.1, 96, 32, 22.05, and 16 kHz that every device in use supports |
+| Sample rate | The first of 48, 44.1, 96, 32, 22.05, and 16 kHz that every device in use supports, otherwise the rate a device is set to, if every device supports it |
 | Buffer size | 128 to 4096 samples, 1024 by default |
 | Audio format | 16-bit PCM |
 | Channels | Each route is mono. It can take one channel of a device or all of them mixed, and play on one channel or on all |

@@ -132,6 +132,22 @@ def test_stop_closes_every_stream():
     assert all(r.link is None for r in p.routes)
 
 
+def test_an_output_that_goes_away_is_named_and_silences_every_route(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    p.start()
+    errors = []
+    p.error_occurred.connect(errors.append)
+    playing(p, CABLE).started = False  # its device was unplugged
+
+    p.check_streams()
+
+    assert errors == [
+        "Cable stopped responding. A device may have been unplugged or changed: press Refresh, then Start."
+    ]
+    pump(p, {MIC_A: tone(440.0)}, blocks=2)
+    assert not np.frombuffer(playing(p, SPEAKERS).pull(BLOCK), dtype=np.int16).any()
+
+
 def test_a_stream_that_cannot_be_opened_closes_the_ones_that_were(monkeypatch):
     p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
     really_open = p.pa.open

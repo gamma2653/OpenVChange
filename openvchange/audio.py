@@ -143,6 +143,8 @@ class AudioProcessor(QObject):
         self.running = False
         self.sample_rate = 44100
         self.streams: list[pyaudio.Stream] = []
+        # The devices of each stream, by name, in the order of `streams`.
+        self.stream_devices: list[str] = []
 
         # What the app starts as: one input, its effects, one output.
         self.routes: list[Route] = []
@@ -229,16 +231,23 @@ class AudioProcessor(QObject):
 
     def supports(self, device: int, is_input: bool, channels: int, rate: int) -> bool:
         """Whether a device can be opened with this many channels at this sample rate."""
+        return self.refusal(device, is_input, channels, rate) is None
+
+    def refusal(self, device: int, is_input: bool, channels: int, rate: int) -> str | None:
+        """Why a device cannot be opened with this many channels at this rate, or None if it can.
+
+        PortAudio gives the same answer for a wrong rate as for a device that is held by
+        another program or has gone, and says which in its message.
+        """
         side = "input" if is_input else "output"
         try:
-            return bool(
-                self.pa.is_format_supported(
-                    rate,
-                    **{f"{side}_device": device, f"{side}_channels": channels, f"{side}_format": pyaudio.paInt16},
-                )
+            supported = self.pa.is_format_supported(
+                rate,
+                **{f"{side}_device": device, f"{side}_channels": channels, f"{side}_format": pyaudio.paInt16},
             )
-        except ValueError:
-            return False
+        except ValueError as e:
+            return describe(e)
+        return None if supported else "Format not supported"
 
     def stream_channels(self, device: int, is_input: bool, wanted: set[int | None]) -> int:
         """How many channels to open a device with, given the channels that are used.
@@ -247,6 +256,9 @@ class AudioProcessor(QObject):
         channels down, or plays the one on all of them, as it sees fit. Otherwise all it
         has, and the picking is done here. Some devices with more than two channels
         refuse to be opened with one; those are opened with all of theirs as well.
+
+        One channel is tried at the usual rates and at the rate the device is set to,
+        which may be the only one it takes (WASAPI in shared mode).
         """
         info = self.pa.get_device_info_by_index(device)
         available = int(info["maxInputChannels" if is_input else "maxOutputChannels"])
@@ -254,20 +266,45 @@ class AudioProcessor(QObject):
             if channel is not None and channel >= available:
                 side = "input" if is_input else "output"
                 raise AudioStartError(f"{info['name']} has no {side} channel {channel + 1}.")
-        if wanted == {None} and any(self.supports(device, is_input, 1, rate) for rate in SAMPLE_RATES):
+        rates = dict.fromkeys([*SAMPLE_RATES, round(float(info["defaultSampleRate"]))])
+        if wanted == {None} and any(self.supports(device, is_input, 1, rate) for rate in rates):
             return 1
         return max(available, 1)
 
     def find_common_sample_rate(self, inputs: Mapping[int, int], outputs: Mapping[int, int]) -> int:
-        """A sample rate that every device supports. Both map a device to its channel count."""
-        for rate in SAMPLE_RATES:
+        """A sample rate that every device supports. Both map a device to its channel count.
+
+        The usual rates are tried first, in the order of SAMPLE_RATES, then the rate each
+        device is set to. A WASAPI device in shared mode takes only the rate it is set to
+        in Windows, which may be none of the usual ones (88200 or 192000 Hz, say).
+
+        Raises AudioStartError if there is none: naming a device that cannot be opened
+        even at its own rate, with PortAudio's reason, or else the rate of each device.
+        """
+        own = {
+            device: round(float(self.pa.get_device_info_by_index(device)["defaultSampleRate"]))
+            for device in dict.fromkeys([*inputs, *outputs])
+        }
+        for rate in dict.fromkeys([*SAMPLE_RATES, *own.values()]):
             if all(self.supports(device, True, channels, rate) for device, channels in inputs.items()) and all(
                 self.supports(device, False, channels, rate) for device, channels in outputs.items()
             ):
                 return rate
 
-        # Fallback
-        return 44100
+        # A device that refuses even the rate it is set to has another problem than the
+        # rate (held by another program, gone): say so rather than blame a mismatch.
+        for sides, is_input in ((inputs, True), (outputs, False)):
+            for device, channels in sides.items():
+                problem = self.refusal(device, is_input, channels, own[device])
+                if problem is not None:
+                    name = self.pa.get_device_info_by_index(device)["name"]
+                    raise AudioStartError(f"{name} cannot be opened: {problem}")
+
+        rates = ", ".join(f"{self.pa.get_device_info_by_index(d)['name']}: {rate} Hz" for d, rate in own.items())
+        raise AudioStartError(
+            f"The devices in use have no sample rate in common ({rates}). "
+            "Set them to the same rate in the Windows sound settings."
+        )
 
     # --- processing ----------------------------------------------------------------
 
@@ -494,6 +531,11 @@ class AudioProcessor(QObject):
         input_device: int | None = None,
         output_device: int | None = None,
     ) -> None:
+        devices = " and ".join(
+            str(self.pa.get_device_info_by_index(device)["name"])
+            for device in (input_device, output_device)
+            if device is not None
+        )
         self.streams.append(
             self.pa.open(
                 format=pyaudio.paInt16,
@@ -507,18 +549,50 @@ class AudioProcessor(QObject):
                 stream_callback=callback,
             )
         )
+        self.stream_devices.append(devices)
+
+    def check_streams(self) -> None:
+        """Report a stream that has stopped by itself, as one does when its device goes away.
+
+        PortAudio calls no callback and raises nothing when that happens: the stream just
+        stops. Called from the GUI thread while audio runs. A stopped stream is a failure
+        like any other: everything goes silent and `error_occurred` says which device.
+        """
+        if not self.running or self.failed:
+            return
+        for stream, devices in zip(self.streams, self.stream_devices):
+            try:
+                active = stream.is_active()
+            except Exception:  # a stream whose device has gone may not even answer
+                logger.exception("Could not ask whether the audio stream of %s runs", devices)
+                active = False
+            if not active:
+                logger.warning("The audio stream of %s stopped by itself", devices)
+                self.fail(
+                    RuntimeError(
+                        f"{devices} stopped responding. "
+                        "A device may have been unplugged or changed: press Refresh, then Start."
+                    )
+                )
+                return
 
     def stop(self) -> None:
         """Stop audio processing."""
         self.running = False
 
         streams, self.streams = self.streams, []
+        self.stream_devices = []
         for stream in streams:
+            # Closing is tried even when stopping fails, as it may for a stream that failed
+            # to start or whose device has gone. Otherwise the stream would stay open.
             try:
                 stream.stop_stream()
+            except Exception:
+                logger.exception("Could not stop an audio stream cleanly")
+            try:
                 stream.close()
-            except Exception:  # a stream that failed to start may fail to stop
-                logger.exception("Could not close an audio stream cleanly")
+            except Exception:
+                logger.exception("Could not close an audio stream")
         for route in self.routes:
             route.link = None
 

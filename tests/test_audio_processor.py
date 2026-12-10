@@ -71,6 +71,75 @@ def test_start_picks_a_rate_both_devices_support():
     assert p.sample_rate == 44100
 
 
+def test_a_device_set_to_an_unusual_rate_is_opened_at_that_rate():
+    # WASAPI in shared mode takes only the rate the device is set to in Windows.
+    FakePyAudio.devices = [
+        device("Mic", WASAPI, inputs=1, outputs=0, rates=(192000,)),
+        device("Speakers", WASAPI, inputs=0, outputs=2, rates=(48000, 192000)),
+    ]
+    p = AudioProcessor()
+    p.routes[0].input_device = 0
+    p.routes[0].output_device = 1
+
+    p.start()
+
+    assert p.sample_rate == 192000
+    assert p.pa.streams[0].kwargs["rate"] == 192000
+    assert p.effects.sample_rate == 192000
+
+
+def test_a_stereo_device_at_an_unusual_rate_still_gets_one_full_duplex_stream():
+    # Whether a device can be opened with one channel is asked at its own rate too, so
+    # it is not split into two linked streams for want of a usual rate.
+    FakePyAudio.devices = [
+        device("Mic", WASAPI, inputs=1, outputs=0, rates=(192000,)),
+        device("Speakers", WASAPI, inputs=0, outputs=2, rates=(192000,)),
+    ]
+    p = AudioProcessor()
+    p.routes[0].input_device = 0
+    p.routes[0].output_device = 1
+
+    p.start()
+
+    (stream,) = p.pa.streams
+    assert stream.kwargs["input"] and stream.kwargs["output"]
+    assert stream.kwargs["channels"] == 1
+    assert stream.kwargs["rate"] == 192000
+
+
+def test_devices_with_no_rate_in_common_are_refused_with_the_rate_of_each():
+    FakePyAudio.devices = [
+        device("Mic", WASAPI, inputs=1, outputs=0, rates=(88200,)),
+        device("Speakers", WASAPI, inputs=0, outputs=2, rates=(192000,)),
+    ]
+    p = AudioProcessor()
+    p.routes[0].input_device = 0
+    p.routes[0].output_device = 1
+
+    with pytest.raises(AudioStartError, match=r"no sample rate in common \(Mic: 88200 Hz, Speakers: 192000 Hz\)"):
+        p.start()
+
+    assert not p.running
+    assert p.pa.streams == []
+
+
+def test_a_device_that_cannot_be_opened_at_all_is_named_rather_than_blamed_on_the_rate():
+    # Held by another program, it refuses every rate, although both are set to the same one.
+    FakePyAudio.devices = [
+        device("Mic", WASAPI, inputs=1, outputs=0, rates=(48000,), unavailable=True),
+        device("Speakers", WASAPI, inputs=0, outputs=2, rates=(48000,)),
+    ]
+    p = AudioProcessor()
+    p.routes[0].input_device = 0
+    p.routes[0].output_device = 1
+
+    with pytest.raises(AudioStartError, match=r"^Mic cannot be opened: Device unavailable$"):
+        p.start()
+
+    assert not p.running
+    assert p.pa.streams == []
+
+
 def test_stop_closes_the_stream():
     p = started_processor()
     stream = p.pa.streams[0]
@@ -85,6 +154,22 @@ def test_stop_closes_the_stream():
 
 def test_stop_before_start_is_harmless():
     AudioProcessor().stop()
+
+
+def test_stop_closes_a_stream_that_fails_to_stop():
+    p = started_processor()
+    stream = p.pa.streams[0]
+
+    def refuse():
+        raise OSError("Unanticipated host error", -9999)
+
+    stream.stop_stream = refuse
+
+    p.stop()
+
+    assert stream.closed
+    assert p.streams == []
+    assert p.stream_devices == []
 
 
 def test_start_reports_why_the_stream_could_not_be_opened():
@@ -325,6 +410,63 @@ def test_restart_clears_a_processing_failure(qapp):
     assert not p.failed
     assert np.frombuffer(out, dtype=np.int16).any()
     assert len(errors) == 1
+
+
+# --- a device that goes away -------------------------------------------------------
+
+STOPPED = (
+    "Microphone (USB Audio) and Speakers (Realtek) stopped responding. "
+    "A device may have been unplugged or changed: press Refresh, then Start."
+)
+
+
+def watched_processor(qapp) -> tuple[AudioProcessor, list[str]]:
+    p = started_processor()
+    errors = []
+    p.error_occurred.connect(errors.append)
+    return p, errors
+
+
+def test_streams_that_run_are_left_alone(qapp):
+    p, errors = watched_processor(qapp)
+    p.check_streams()
+    assert errors == []
+    assert not p.failed
+
+
+def test_a_stream_that_stops_by_itself_is_reported_once_with_its_devices(qapp):
+    p, errors = watched_processor(qapp)
+    p.pa.streams[0].started = False  # as PortAudio leaves a stream whose device was unplugged
+
+    p.check_streams()
+    p.check_streams()
+
+    assert errors == [STOPPED]
+    assert p.failed
+
+
+def test_a_stream_that_cannot_say_whether_it_runs_counts_as_stopped(qapp):
+    p, errors = watched_processor(qapp)
+
+    def gone():
+        raise OSError("Unanticipated host error", -9999)
+
+    p.pa.streams[0].is_active = gone
+
+    p.check_streams()
+
+    assert errors == [STOPPED]
+
+
+def test_streams_are_not_checked_while_stopped(qapp):
+    p, errors = watched_processor(qapp)
+    stream = p.pa.streams[0]
+    p.stop()
+
+    p.check_streams()
+
+    assert not stream.started
+    assert errors == []
 
 
 def test_bypass_still_passes_audio_through_untouched(qapp):
