@@ -54,6 +54,9 @@ class MainWindow(QMainWindow):
     def __init__(self, settings_path=None):
         super().__init__()
         self.settings_path = settings_path or settings.default_path()
+        # False while the settings file holds what could not be restored and is still in
+        # place: saving at close would write over it.
+        self.save_on_close = True
         self.closed = False
         self.setWindowTitle("OpenVChange - Virtual Audio Router")
         self.setMinimumWidth(500)  # the height follows from what is in the window
@@ -640,6 +643,7 @@ class MainWindow(QMainWindow):
         except (settings.SettingsError, presets.PresetError) as e:
             logger.warning("Could not restore settings from %s: %s", self.settings_path, e)
             status = f"Status: Your saved settings could not be restored: {e}"
+            kept = None
             if isinstance(e, (settings.DamagedSettings, presets.PresetError)):
                 # Closing saves the settings in use, which would write over the file and lose
                 # every route it held. Kept aside, it can be mended by hand. A file that could
@@ -648,8 +652,14 @@ class MainWindow(QMainWindow):
                     kept = settings.set_aside(self.settings_path)
                 except settings.SettingsError as error:
                     logger.warning("Could not keep %s aside: %s", self.settings_path, error)
-                else:
-                    status += f". It was kept as {kept.name}"
+            if kept is not None:
+                status += f". It was kept as {kept.name}"
+            else:
+                # The file is still where it was, so the save at close must not replace it:
+                # one that could not be read may be readable again by then, and one that
+                # could not be set aside is the only copy of what it held.
+                self.save_on_close = False
+                status += ". Nothing will be saved over it when the window closes"
             self.status_label.setText(status)
             return
 
@@ -724,7 +734,10 @@ class MainWindow(QMainWindow):
         """Handle window close event."""
         if not self.closed:
             self.closed = True
-            self.save_settings()
+            if self.save_on_close:
+                self.save_settings()
+            else:
+                logger.warning("Not saving settings over %s, which could not be restored", self.settings_path)
         for panel in self.routes:
             panel.close_shortcut()
         self.audio_processor.shut_down()

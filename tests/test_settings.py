@@ -236,9 +236,54 @@ def test_a_settings_file_that_cannot_be_read_is_left_where_it_is(qapp, settings_
 
     assert w.status_label.text().startswith("Status: Your saved settings could not be restored: the file could not be read (")
     assert "kept as" not in w.status_label.text()
+    assert w.status_label.text().endswith(". Nothing will be saved over it when the window closes")
     assert settings_path.is_dir()
     assert not (settings_path.parent / "settings.json.bad").exists()
     assert w.close()
+
+
+def test_a_settings_file_that_could_not_be_read_is_not_written_over_at_close(qapp, settings_path, monkeypatch):
+    content = json.dumps({"preset": {"gain": 5}})
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(content)
+
+    def locked(path):
+        raise SettingsError("the file could not be read (permission denied)")
+
+    # Held by another program while the window opens, and let go before it closes.
+    monkeypatch.setattr(settings, "load", locked)
+    w = MainWindow()
+    monkeypatch.setattr(settings, "load", settings.__dict__["load"])
+
+    assert w.status_label.text() == (
+        "Status: Your saved settings could not be restored: the file could not be read (permission denied). "
+        "Nothing will be saved over it when the window closes"
+    )
+    w.route.gain_slider.setValue(3)
+    w.close()
+
+    assert settings_path.read_text() == content
+
+
+def test_a_damaged_file_that_cannot_be_set_aside_is_not_written_over_at_close(qapp, settings_path, monkeypatch):
+    content = '{"preset": {"gain": "loud"}}'
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(content)
+
+    def refuse(path):
+        raise SettingsError("the file could not be renamed (access is denied)")
+
+    monkeypatch.setattr(settings, "set_aside", refuse)
+    w = MainWindow()
+
+    assert w.status_label.text() == (
+        "Status: Your saved settings could not be restored: 'gain' must be a whole number, not the text \"loud\". "
+        "Nothing will be saved over it when the window closes"
+    )
+    w.close()
+
+    assert settings_path.read_text() == content
+    assert not (settings_path.parent / "settings.json.bad").exists()
 
 
 def test_settings_from_a_newer_version_still_load(qapp, settings_path):

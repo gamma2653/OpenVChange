@@ -147,7 +147,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Files from before there were routes have `input_device`, `output_device`, `effects_shortcut`, and `preset` only, and load as one route. Those four are still written, for the first route, so that an older version can read a newer file
 - Saved when the window closes, restored after the device lists are filled. A damaged file is reported in the status line and never prevents startup
 - Read as a preset file is: UTF-8 with or without a byte-order mark, or UTF-16 with one (`presets.decode`)
-- A file that was read but cannot be used (`DamagedSettings`, or a `PresetError` from a route's preset) is renamed `settings.json.bad` (`set_aside()`), so the save at close does not write over it. A file that cannot be read at all (locked, no permission) is left where it is
+- A file that was read but cannot be used (`DamagedSettings`, or a `PresetError` from a route's preset) is renamed `settings.json.bad` (`set_aside()`), so the save at close does not write over it. A file that cannot be read at all (locked, no permission) is left where it is. Whenever the file is left in place (it could not be read, or could not be renamed), nothing is saved at close (`MainWindow.save_on_close`), and the status line says so
 - Tests redirect `settings.default_path` to a temporary folder (`tests/conftest.py`), so they never read or write real settings
 
 ## Audio Processing Pipeline
