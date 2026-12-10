@@ -11,12 +11,20 @@ import os
 import sys
 from pathlib import Path
 
+from openvchange.presets import decode, reason
+
 APP_NAME = "OpenVChange"
 FILE_NAME = "settings.json"
+# What a settings file that could not be used is renamed to, beside it.
+DAMAGED_SUFFIX = ".bad"
 
 
 class SettingsError(Exception):
     """The settings could not be read or written. The message is meant for the user."""
+
+
+class DamagedSettings(SettingsError):
+    """The file was read, but it does not hold settings this version can use."""
 
 
 def default_path() -> Path:
@@ -33,23 +41,30 @@ def default_path() -> Path:
 def load(path: str | Path) -> dict:
     """Read the settings. A missing file is not an error: it gives no settings.
 
-    Raises SettingsError if the file exists but cannot be used.
+    Raises SettingsError if the file exists but cannot be read, and DamagedSettings if
+    what it holds cannot be used.
     """
     path = Path(path)
     try:
-        # utf-8-sig also accepts a byte-order mark, which some Windows editors add
-        text = path.read_text(encoding="utf-8-sig")
+        raw = path.read_bytes()
     except FileNotFoundError:
         return {}
-    except (OSError, UnicodeDecodeError) as e:
-        raise SettingsError("the file could not be read") from e
+    except OSError as e:
+        raise SettingsError(f"the file could not be read ({reason(e)})") from e
 
     try:
+        # As a preset file: UTF-8 with or without a byte-order mark, or UTF-16 with one.
+        text = decode(raw)
+    except UnicodeDecodeError as e:
+        raise DamagedSettings("the file is not a text file") from e
+    try:
         data = json.loads(text)
-    except json.JSONDecodeError as e:
-        raise SettingsError("the file is damaged") from e
+    except (ValueError, RecursionError) as e:
+        # Not JSON, or JSON that Python will not hold: a number of thousands of digits, or
+        # lists nested thousands deep.
+        raise DamagedSettings("the file is damaged") from e
     if not isinstance(data, dict):
-        raise SettingsError("the file is damaged")
+        raise DamagedSettings("the file is damaged")
     return data
 
 
@@ -66,7 +81,27 @@ def save(path: str | Path, data: dict) -> None:
         partial.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         os.replace(partial, path)
     except OSError as e:
-        raise SettingsError("the file could not be written") from e
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise SettingsError(f"the file could not be written ({reason(e)})") from e
+
+
+def set_aside(path: str | Path) -> Path:
+    """Move a settings file that could not be used out of the way, so it is not written over.
+
+    Closing the window saves the settings in use, which would otherwise replace the file
+    and lose what it held. It becomes settings.json.bad beside it, replacing an earlier
+    one, where it can be mended by hand. Returns its new path. Raises SettingsError.
+    """
+    path = Path(path)
+    aside = path.with_name(path.name + DAMAGED_SUFFIX)
+    try:
+        os.replace(path, aside)
+    except OSError as e:
+        raise SettingsError(f"the file could not be renamed ({reason(e)})") from e
+    return aside
 
 
 def routes(data: dict) -> list[dict]:
@@ -78,7 +113,7 @@ def routes(data: dict) -> list[dict]:
     Settings from before there were routes name one input device, one output device,
     one shortcut, and one preset; they give one route.
 
-    Raises SettingsError if the file says something else than this.
+    Raises DamagedSettings if the file says something else than this.
     """
     if "routes" not in data:
         return [
@@ -95,15 +130,15 @@ def routes(data: dict) -> list[dict]:
 
     saved = data["routes"]
     if not isinstance(saved, list) or not saved or not all(isinstance(route, dict) for route in saved):
-        raise SettingsError("the file is damaged")
+        raise DamagedSettings("the file is damaged")
     for route in saved:
         for side in ("input", "output"):
             channel = route.get(f"{side}_channel")
             if channel is not None and not is_count(channel):
-                raise SettingsError("the file is damaged")
+                raise DamagedSettings("the file is damaged")
         name = route.get("name")
         if name is not None and not isinstance(name, str):
-            raise SettingsError("the file is damaged")
+            raise DamagedSettings("the file is damaged")
     return [
         {
             "name": route.get("name") or "",

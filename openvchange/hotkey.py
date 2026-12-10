@@ -169,7 +169,9 @@ class GlobalHotkey(QObject):
     def set_sequence(self, sequence: QKeySequence) -> None:
         """Use this shortcut from now on. An empty one turns the shortcut off.
 
-        Raises HotkeyError if it cannot be used, and then the previous shortcut stays.
+        Raises HotkeyError if it cannot be used, and then the previous shortcut stays. The
+        previous one is given back before the new one is registered, so another application
+        may take it in between; the error then says so, and no shortcut is in use.
         """
         if sequence.isEmpty():
             self.clear()
@@ -182,10 +184,18 @@ class GlobalHotkey(QObject):
         self.clear()
         try:
             self.backend.register(self.hotkey_id, modifiers, key_code)
-        except HotkeyError:
-            if not previous.isEmpty():
+        except HotkeyError as refused:
+            if previous.isEmpty():
+                raise
+            try:
                 self.backend.register(self.hotkey_id, *to_windows(previous))
-                self.sequence = previous
+            except HotkeyError as lost:
+                old = previous.toString(QKeySequence.SequenceFormat.NativeText)
+                raise HotkeyError(
+                    f"{refused}, and {old}, which it was to replace, could not be registered again ({lost}), "
+                    "so no shortcut is in use now"
+                ) from refused
+            self.sequence = previous
             raise
         self.sequence = sequence
 

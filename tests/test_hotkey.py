@@ -118,6 +118,22 @@ def test_a_shortcut_in_use_elsewhere_is_refused_and_the_old_one_stays(shortcut):
     assert shortcut.backend.registered == {HOTKEY_ID: (MOD_CONTROL | MOD_SHIFT, 0x78)}
 
 
+def test_when_the_old_shortcut_cannot_be_taken_back_the_error_says_none_is_in_use(shortcut):
+    shortcut.set_sequence(keys("Ctrl+Shift+F9"))
+    # Another application holds the new one, and takes the old one the moment it is let go.
+    FakeHotkeyBackend.taken = {(MOD_ALT, 0x72), (MOD_CONTROL | MOD_SHIFT, 0x78)}
+
+    with pytest.raises(HotkeyError) as refused:
+        shortcut.set_sequence(keys("Alt+F3"))
+
+    assert str(refused.value) == (
+        "another application already uses it, and Ctrl+Shift+F9, which it was to replace, "
+        "could not be registered again (another application already uses it), so no shortcut is in use now"
+    )
+    assert shortcut.sequence.isEmpty()
+    assert shortcut.backend.registered == {}
+
+
 def test_an_unusable_shortcut_is_refused_before_the_old_one_is_touched(shortcut):
     shortcut.set_sequence(keys("Ctrl+Shift+F9"))
 
@@ -285,6 +301,22 @@ def test_a_shortcut_in_use_elsewhere_is_explained(window):
     enter(window, "Ctrl+Alt+E")
     assert window.status_label.text() == "Status: Ctrl+Alt+E cannot be used: another application already uses it"
     assert window.route.hotkey_edit.keySequence().isEmpty()
+
+
+def test_a_shortcut_lost_while_changing_it_is_shown_as_gone(window):
+    enter(window, "Ctrl+Shift+F9")
+    FakeHotkeyBackend.taken = {(MOD_CONTROL | MOD_ALT, 0x45), (MOD_CONTROL | MOD_SHIFT, 0x78)}
+
+    enter(window, "Ctrl+Alt+E")
+
+    assert window.status_label.text() == (
+        "Status: Ctrl+Alt+E cannot be used: another application already uses it, and Ctrl+Shift+F9, "
+        "which it was to replace, could not be registered again (another application already uses it), "
+        "so no shortcut is in use now"
+    )
+    assert window.route.hotkey.sequence.isEmpty()
+    assert window.route.hotkey_edit.keySequence().isEmpty()
+    assert not window.route.remove_shortcut_button.isEnabled()
 
 
 def test_clearing_the_field_removes_the_shortcut(window):
