@@ -684,6 +684,28 @@ def test_stop_gives_up_waiting_and_says_what_is_missing(window):
     assert window.route.output.device.isEnabled()
 
 
+def test_a_device_back_without_the_channel_it_used_is_named_as_such(window):
+    output = window.route.output
+    output.device.setCurrentIndex(1)
+    output.channel.setCurrentIndex(output.channel.findData(1))  # Ch 2
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = [
+        device(CABLE, WASAPI, inputs=0, outputs=1) if d["name"] == CABLE else d for d in DEFAULT_DEVICES
+    ]
+
+    window.try_reconnect()
+
+    assert not window.audio_processor.running
+    assert window.status_label.text() == (
+        f'Status: Waiting for channel 2 of "{CABLE}" to come back; press Stop to give up'
+    )
+
+    window.on_stop()
+
+    assert window.status_label.text() == f'Status: Stopped (the output device, "{CABLE}", is back without channel 2)'
+
+
 def test_stop_while_waiting_puts_each_list_back_on_a_device_that_is_back(window):
     window.route.output.device.setCurrentIndex(1)
     window.on_start()

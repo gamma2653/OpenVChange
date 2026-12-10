@@ -837,7 +837,7 @@ class MainWindow(QMainWindow):
                 f"({'; '.join(notes)})"
             )
         elif missing:
-            waiting = ", ".join(f'"{name}"' for name in dict.fromkeys(missing))
+            waiting = ", ".join(dict.fromkeys(missing))
             self.status_label.setText(f"Status: Waiting for {waiting} to come back; press Stop to give up")
         else:
             self.status_label.setText(
@@ -847,8 +847,9 @@ class MainWindow(QMainWindow):
     def find_chosen_devices(self):
         """Look for devices again, and put each list back on the device and channel chosen before the loss.
 
-        Returns the names of the devices that are not back, and a note on each for the
-        status line. Only while no stream is open.
+        Returns what is not back, as the status line names it (`"<device>"`, or `channel 2
+        of "<device>"` for a device that came back without the channel the route used), and
+        a note on each. Only while no stream is open.
         """
         self.audio_processor.refresh_devices()
         self.populate_devices()
@@ -861,7 +862,13 @@ class MainWindow(QMainWindow):
                 identity, channel, shown = wanted[side]
                 if picker.restore(identity, channel):
                     continue
-                missing.append(shown)
+                if picker.identity() == identity:
+                    # Listed again, but without the channel that was picked. Nothing starts
+                    # on another channel in its place.
+                    missing.append(f'channel {channel + 1} of "{shown}"')
+                    notes.append(f'the {side} device{of_route}, "{shown}", is back without channel {channel + 1}')
+                    continue
+                missing.append(f'"{shown}"')
                 now = picker.device.currentText()
                 instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
                 notes.append(f'the {side} device{of_route}, "{shown}", is not back: {instead}')
