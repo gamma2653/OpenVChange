@@ -22,8 +22,12 @@ def device(
     outputs: int,
     rates: tuple[int, ...] = (48000, 44100),
     all_channels_only: bool = False,
+    unavailable: bool = False,
 ) -> dict:
-    """A device. With `all_channels_only` it refuses to be opened with fewer channels than it has."""
+    """A device. With `all_channels_only` it refuses to be opened with fewer channels than it has.
+
+    With `unavailable` it refuses every format, as one held by another program or gone does.
+    """
     return {
         "name": name,
         "hostApi": host_api,
@@ -32,6 +36,7 @@ def device(
         "defaultSampleRate": float(rates[0]),
         "supportedRates": rates,
         "allChannelsOnly": all_channels_only,
+        "unavailable": unavailable,
     }
 
 
@@ -149,6 +154,8 @@ class FakePyAudio:
             if index is None:
                 continue
             info = self._devices[index]
+            if info.get("unavailable"):
+                raise ValueError("Device unavailable", -9985)
             if int(rate) not in info["supportedRates"]:
                 raise ValueError("Invalid sample rate", -9997)
             self.check_channels(info, side, kwargs[f"{side}_channels"])

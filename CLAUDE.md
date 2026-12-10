@@ -167,7 +167,7 @@ The slider ranges are wider than is useful for most voices, and users have prese
 
 ## Technical Specs
 
-- Sample Rate: negotiated at each start. The first of 48000, 44100, 96000, 32000, 22050, 16000 Hz that every device in use supports, then the rate each device is set to (WASAPI in shared mode takes only that one). With none in common, start fails with `AudioStartError` naming each device's rate. All streams run at that one rate
+- Sample Rate: negotiated at each start. The first of 48000, 44100, 96000, 32000, 22050, 16000 Hz that every device in use supports, then the rate each device is set to (WASAPI in shared mode takes only that one). With none in common, start fails with `AudioStartError` naming each device's rate, or, when a device refuses even its own rate (held by another program, gone), naming that device with PortAudio's reason (`refusal()`). All streams run at that one rate
 - Buffer Size: 128 to 4096 samples, 1024 by default, per route. A device that several routes use is opened with the largest of their buffer sizes
 - Audio Format: 16-bit PCM. Routes are mono; a stream has more channels only to pick one of them
 - Delay added by a link: two bursts at most, where a burst is the buffer size or 10 ms, whichever is longer

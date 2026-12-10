@@ -231,16 +231,23 @@ class AudioProcessor(QObject):
 
     def supports(self, device: int, is_input: bool, channels: int, rate: int) -> bool:
         """Whether a device can be opened with this many channels at this sample rate."""
+        return self.refusal(device, is_input, channels, rate) is None
+
+    def refusal(self, device: int, is_input: bool, channels: int, rate: int) -> str | None:
+        """Why a device cannot be opened with this many channels at this rate, or None if it can.
+
+        PortAudio gives the same answer for a wrong rate as for a device that is held by
+        another program or has gone, and says which in its message.
+        """
         side = "input" if is_input else "output"
         try:
-            return bool(
-                self.pa.is_format_supported(
-                    rate,
-                    **{f"{side}_device": device, f"{side}_channels": channels, f"{side}_format": pyaudio.paInt16},
-                )
+            supported = self.pa.is_format_supported(
+                rate,
+                **{f"{side}_device": device, f"{side}_channels": channels, f"{side}_format": pyaudio.paInt16},
             )
-        except ValueError:
-            return False
+        except ValueError as e:
+            return describe(e)
+        return None if supported else "Format not supported"
 
     def stream_channels(self, device: int, is_input: bool, wanted: set[int | None]) -> int:
         """How many channels to open a device with, given the channels that are used.
@@ -271,7 +278,8 @@ class AudioProcessor(QObject):
         device is set to. A WASAPI device in shared mode takes only the rate it is set to
         in Windows, which may be none of the usual ones (88200 or 192000 Hz, say).
 
-        Raises AudioStartError if there is none.
+        Raises AudioStartError if there is none: naming a device that cannot be opened
+        even at its own rate, with PortAudio's reason, or else the rate of each device.
         """
         own = {
             device: round(float(self.pa.get_device_info_by_index(device)["defaultSampleRate"]))
@@ -282,6 +290,15 @@ class AudioProcessor(QObject):
                 self.supports(device, False, channels, rate) for device, channels in outputs.items()
             ):
                 return rate
+
+        # A device that refuses even the rate it is set to has another problem than the
+        # rate (held by another program, gone): say so rather than blame a mismatch.
+        for sides, is_input in ((inputs, True), (outputs, False)):
+            for device, channels in sides.items():
+                problem = self.refusal(device, is_input, channels, own[device])
+                if problem is not None:
+                    name = self.pa.get_device_info_by_index(device)["name"]
+                    raise AudioStartError(f"{name} cannot be opened: {problem}")
 
         rates = ", ".join(f"{self.pa.get_device_info_by_index(d)['name']}: {rate} Hz" for d, rate in own.items())
         raise AudioStartError(

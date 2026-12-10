@@ -54,7 +54,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - Any input and output device on the system can be used
 - Only WASAPI devices are listed by default, since that is the low-latency interface on Windows. **Show all devices** lists the others too
 - **Refresh** finds devices that were plugged in after the app was started
-- The sample rate is chosen to suit every device in use, including a device set to a rate such as 88.2 or 192 kHz in Windows. If the devices have no rate in common, the status line says which rate each is set to
+- The sample rate is chosen to suit every device in use, including a device set to a rate such as 88.2 or 192 kHz in Windows. If the devices have no rate in common, the status line says which rate each is set to. A device that cannot be opened at all, for example because another program holds it, is named with the reason
 - If a device is unplugged or stops while audio runs, audio stops and the status line names the device. Press **Refresh**, then **Start**
 
 ### Interface

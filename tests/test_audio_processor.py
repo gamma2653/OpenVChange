@@ -123,6 +123,23 @@ def test_devices_with_no_rate_in_common_are_refused_with_the_rate_of_each():
     assert p.pa.streams == []
 
 
+def test_a_device_that_cannot_be_opened_at_all_is_named_rather_than_blamed_on_the_rate():
+    # Held by another program, it refuses every rate, although both are set to the same one.
+    FakePyAudio.devices = [
+        device("Mic", WASAPI, inputs=1, outputs=0, rates=(48000,), unavailable=True),
+        device("Speakers", WASAPI, inputs=0, outputs=2, rates=(48000,)),
+    ]
+    p = AudioProcessor()
+    p.routes[0].input_device = 0
+    p.routes[0].output_device = 1
+
+    with pytest.raises(AudioStartError, match=r"^Mic cannot be opened: Device unavailable$"):
+        p.start()
+
+    assert not p.running
+    assert p.pa.streams == []
+
+
 def test_stop_closes_the_stream():
     p = started_processor()
     stream = p.pa.streams[0]
