@@ -61,6 +61,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 
 **`openvchange/__main__.py`** - GUI layer using PySide6/Qt
 - `MainWindow`: a tab per route (`self.tabs`, one `RoutePanel` each, in `self.routes`, in the order of `AudioProcessor.routes`), and what applies to all routes: Start/Stop/Reset, the preset list and buttons, which act on the route whose tab is shown (`self.route`), and the status line
+- A route may have a name (`panel.route_name`, empty for none), set by double-clicking its tab (`rename_route()`; `clean_route_name()` keeps it on one line and at most `ROUTE_NAME_MAX` characters). Tabs show `route_title()` (the name or `Route N`), and messages refer to a route with `route_label()` (`route "Name"` or `route N`). A new route starts unnamed. The tab text doubles every `&`, which Qt would otherwise take for a keyboard shortcut
 - Add Route, in the corner of the tab bar, adds a route like the one shown with an output no route uses yet. The cross on a tab removes its route; the last one keeps no cross. Both are locked while audio runs
 - Show all devices and Refresh are on every route's Main tab but are one setting and one action for all of them; the window handles both
 
@@ -133,7 +134,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Anything added to `assets/` is packed into the executable by the spec
 
 **`openvchange/settings.py`** - What is remembered between launches
-- The routes (devices by identity, with their channels), each with its settings and its shortcut, the tab that was shown, the device filter, and the folder the preset file dialogs used last, as `settings.json` in the per-user configuration folder (`%APPDATA%\OpenVChange` on Windows)
+- The routes (devices by identity, with their channels), each with its name, its settings and its shortcut, the tab that was shown, the device filter, and the folder the preset file dialogs used last, as `settings.json` in the per-user configuration folder (`%APPDATA%\OpenVChange` on Windows)
 - The effect settings inside it have the same form as a preset and go through the same checks. `settings.routes()` checks the form of the rest
 - Files from before there were routes have `input_device`, `output_device`, `effects_shortcut`, and `preset` only, and load as one route. Those four are still written, for the first route, so that an older version can read a newer file
 - Saved when the window closes, restored after the device lists are filled. A damaged file is reported in the status line and never prevents startup
@@ -142,19 +143,19 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 ## Audio Processing Pipeline
 
 Signal flow of a route (in order):
-1. Input capture → int16 to float32 normalization
+1. Input capture ΓåÆ int16 to float32 normalization
 2. Expander/Gate (peak detector, gain smoothed in dB)
 3. High-Pass Filter (Butterworth, 20-500 Hz)
 4. Low-Pass Filter (Butterworth, 1000-20000 Hz)
-5. Bass Shelf Filter (250 Hz, slider ±128 dB)
-6. Treble Shelf Filter (4000 Hz, slider ±128 dB)
+5. Bass Shelf Filter (250 Hz, slider ┬▒128 dB)
+6. Treble Shelf Filter (4000 Hz, slider ┬▒128 dB)
 7. De-esser (split-band, 5-8 kHz)
 8. Compressor (follower in the dB domain)
-9. Pitch Shift (delay line with Hann-crossfaded voices, ±12 semitones)
-10. Formant Shift (spectral envelope warping, ±12 semitones)
+9. Pitch Shift (delay line with Hann-crossfaded voices, ┬▒12 semitones)
+10. Formant Shift (spectral envelope warping, ┬▒12 semitones)
 11. Delay (0-10 s)
-12. Gain (slider ±100 dB, smoothed)
-13. Soft clipping (tanh) → float32 to int16 output
+12. Gain (slider ┬▒100 dB, smoothed)
+13. Soft clipping (tanh) ΓåÆ float32 to int16 output
 
 With more than one stream, step 13 ends at the link of the route instead, and each output stream then sums the routes that end there, limits the sum if there is more than one, and converts to int16.
 
