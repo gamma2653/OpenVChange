@@ -113,7 +113,14 @@ class DevicePicker:
             return True  # nothing was selected when it was saved
         if not self.select(identity):
             return False
-        index = 0 if channel is None else self.channel.findData(channel)
+        if channel is None:
+            index = 0
+        elif channel < self.channel.count():
+            index = self.channel.findData(channel)
+        else:
+            # Not a channel of this device. A saved number can be of any size, and one too
+            # large for Qt's integers must not reach findData.
+            index = -1
         self.channel.setCurrentIndex(max(index, 0))
         return index >= 0
 
