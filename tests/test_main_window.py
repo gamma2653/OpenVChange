@@ -712,6 +712,19 @@ def test_stop_after_a_failed_start_says_why(window):
     assert window.status_label.text() == "Status: Stopped (it could not be started: Device unavailable)"
 
 
+def test_a_failed_reconnect_keeps_the_dropouts_shown_at_stop(window):
+    window.on_start()
+    window.audio_processor.pa.streams[0].feed(bytes(2048), status=pyaudio.paOutputUnderflow)
+    lose_device(window)
+    assert window.route.dropouts_label.text() == "1"
+    FakePyAudio.open_error = OSError(-9985, "Device unavailable")
+    window.try_reconnect()
+
+    window.on_stop()
+
+    assert window.route.dropouts_label.text() == "1"
+
+
 def test_stop_before_the_first_attempt_says_what_is_missing(window):
     window.route.output.device.setCurrentIndex(1)
     window.on_start()

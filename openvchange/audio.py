@@ -492,6 +492,9 @@ class AudioProcessor(QObject):
             raise AudioStartError("Select an input and an output device first.")
 
         self.failed = False
+        # A start that fails leaves the counts of the last run as they were: the window
+        # still shows them, and tries again while it waits for a lost device.
+        counted = [route.dropouts for route in self.routes]
         try:
             # How many channels each device in use is opened with.
             inputs = {
@@ -530,11 +533,18 @@ class AudioProcessor(QObject):
                 stream.start_stream()
         except AudioStartError:
             self.stop()
+            self._keep_dropouts(counted)
             raise
         except Exception as e:  # PortAudio raises several unrelated types
             logger.exception("Could not start the audio streams")
             self.stop()
+            self._keep_dropouts(counted)
             raise AudioStartError(describe(e)) from e
+
+    def _keep_dropouts(self, counted: list[int]) -> None:
+        """Put back the dropout counts a start that failed had already set to zero."""
+        for route, count in zip(self.routes, counted):
+            route.dropouts = count
 
     def open_streams(self, inputs: Mapping[int, int], outputs: Mapping[int, int]) -> None:
         """Open a stream per device, with a link along each route.

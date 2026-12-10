@@ -549,6 +549,19 @@ def test_dropouts_are_kept_after_stop_and_count_from_zero_at_each_start():
     assert p.dropouts(p.routes[0]) == 0
 
 
+@pytest.mark.parametrize("failure", ["open_error", "start_error"])
+def test_a_start_that_fails_keeps_the_dropouts_of_the_last_run(failure):
+    p = started_processor()
+    p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
+    p.stop()
+    setattr(FakePyAudio, failure, OSError(-9985, "Device unavailable"))
+
+    with pytest.raises(AudioStartError):
+        p.start()
+
+    assert p.dropouts(p.routes[0]) == 1
+
+
 def test_bypass_still_passes_audio_through_untouched(qapp):
     p = started_processor()
     p.routes[0].effects_enabled = False
