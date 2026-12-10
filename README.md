@@ -85,7 +85,7 @@ To hear yourself as well, press **Add Route** and, on the **Route 2** tab, set t
 
 ## Requirements
 
-- Python 3.10 or higher
+- Python 3.10 to 3.14 (the locked PySide6 supports no later version)
 - Windows (WASAPI support); macOS/Linux may work but are untested
 
 ## Installation

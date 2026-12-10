@@ -74,8 +74,11 @@ if (existsSync(new URL("package-lock.json", root))) {
   const lock = JSON.parse(read("package-lock.json"));
   const rootPackage = lock.packages?.[""];
 
-  if (lock.version !== version || (rootPackage && rootPackage.version !== version)) {
-    stale.push(`package-lock.json has ${lock.version}`);
+  // Name the version that is out of step: the top-level one or the root package's.
+  const found = rootPackage ? [lock.version, rootPackage.version] : [lock.version];
+  const wrong = [...new Set(found.filter((value) => value !== version))];
+  if (wrong.length > 0) {
+    stale.push(`package-lock.json has ${wrong.join(" and ")}`);
     lock.version = version;
     if (rootPackage) rootPackage.version = version;
     if (!check) write("package-lock.json", `${JSON.stringify(lock, null, 2)}\n`);

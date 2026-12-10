@@ -63,13 +63,24 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
-            echo "v$version is already tagged; nothing to release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "v$version has no tag yet; releasing."
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          fi
+          # --exit-code exits with 2 when the tag is not there. Any other failure (no
+          # network, no access) says nothing about the tag and must not start a release.
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null || status=$?
+          case $status in
+            0)
+              echo "v$version is already tagged; nothing to release."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              ;;
+            2)
+              echo "v$version has no tag yet; releasing."
+              echo "release=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Could not ask origin whether v$version is tagged (git ls-remote exited with $status)"
+              exit 1
+              ;;
+          esac
 
   release:
     name: Build and publish

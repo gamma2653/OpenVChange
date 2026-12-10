@@ -9,8 +9,14 @@ details Windows shows for the file always match the package version.
 """
 
 import re
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    # Python 3.10, which the project supports, has no tomllib. tomli is the library it
+    # came from and reads the same files; pytest installs it there with the dev tools.
+    import tomli as tomllib
 
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo,
