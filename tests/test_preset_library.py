@@ -121,6 +121,20 @@ def test_out_of_range_values_are_brought_into_range(tmp_path):
     assert skipped == []
 
 
+def test_a_second_file_with_the_same_name_is_left_out(tmp_path):
+    write(tmp_path, " Dup.json", {"gain": 1})
+    write(tmp_path, "Dup.json", {"gain": 2})
+
+    entries, skipped = presets.library(tmp_path, FIELDS)
+
+    assert [(entry.name, entry.path.name) for entry in entries] == [("Dup", " Dup.json")]
+    assert skipped == ['Dup.json: another file has the preset name "Dup"']
+    # Saving under the name replaces the file that is listed.
+    assert presets.save_to_library(tmp_path, "dup", {"gain": 3}) == tmp_path / " Dup.json"
+    assert presets.load(tmp_path / " Dup.json") == {"gain": 3}
+    assert presets.load(tmp_path / "Dup.json") == {"gain": 2}
+
+
 def test_a_folder_that_is_a_file_is_reported(tmp_path):
     write(tmp_path, "Presets", "not a folder")
     entries, skipped = presets.library(tmp_path / "Presets", FIELDS)

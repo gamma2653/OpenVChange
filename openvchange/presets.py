@@ -243,10 +243,11 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
     A folder that does not exist is an empty library. A file is left out, with a note that
     names it and says why, if it cannot be read, is not a preset, holds a value of the
     wrong type or nothing this version knows, holds only session settings (master switch,
-    buffer size, pitch voices), which never show it as in use, or has a name a preset
-    cannot have. Nothing
-    in the folder raises. Values out of range are brought into range here without a note;
-    the note is given when the preset is chosen and its file is read again.
+    buffer size, pitch voices), which never show it as in use, has a name a preset cannot
+    have, or has the name of a file listed before it (names that differ only in the case
+    of their letters or in surrounding spaces are one name). Nothing in the folder raises.
+    Values out of range are brought into range here without a note; the note is given
+    when the preset is chosen and its file is read again.
     """
     folder = Path(folder)
     try:
@@ -259,11 +260,17 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
 
     entries: list[Entry] = []
     skipped: list[str] = []
-    for path in sorted(paths, key=lambda path: (path.stem.casefold(), path.stem)):
+    named: set[str] = set()
+    # Files of one name in the order library_files() gives them, so that the one listed
+    # is the one a save under that name replaces.
+    for path in sorted(paths, key=lambda path: (path.stem.strip().casefold(), path.stem)):
         try:
             if not path.is_file():
                 continue
             name = library_name(path.stem)
+            if name.casefold() in named:
+                raise PresetError(f'another file has the preset name "{name}"')
+            named.add(name.casefold())
             if path.stat().st_size > LARGEST_FILE:
                 raise PresetError("the file is too large to be a preset")
             values, _ = check(load(path), fields)
@@ -290,10 +297,14 @@ def library_files(folder: str | Path, name: str) -> list[Path]:
     folder = Path(folder)
     wanted = name.casefold()
     try:
+        # In the order library() lists them: the first is the one in the list.
         return sorted(
-            path
-            for path in folder.iterdir()
-            if path.suffix.lower() == SUFFIX and path.stem.strip().casefold() == wanted
+            (
+                path
+                for path in folder.iterdir()
+                if path.suffix.lower() == SUFFIX and path.stem.strip().casefold() == wanted
+            ),
+            key=lambda path: path.stem,
         )
     except OSError as e:
         # As in library(): look, since which error a missing folder gives differs.
