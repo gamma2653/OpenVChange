@@ -64,6 +64,8 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - A route may have a name (`panel.route_name`, empty for none), set by double-clicking its tab (`rename_route()`; `clean_route_name()` keeps it on one line and at most `ROUTE_NAME_MAX` characters). Tabs show `route_title()` (the name or `Route N`), and messages refer to a route with `route_label()` (`route "Name"` or `route N`). A new route starts unnamed. The tab text doubles every `&`, which Qt would otherwise take for a keyboard shortcut
 - Add Route, in the corner of the tab bar, adds a route like the one shown with an output no route uses yet. The cross on a tab removes its route; the last one keeps no cross. Both are locked while audio runs
 - Show all devices and Refresh are on every route's Main tab but are one setting and one action for all of them; the window handles both
+- A device list whose selected device is no longer listed selects the first device in its place (that is what `QComboBox` does). `populate_devices()` returns a note for each, and Refresh and the device filter put them in the status line
+- Levels reach the window through the event queue, so some arrive after Stop; `update_level_meters()` drops them while audio is not running, or the meters would stay lit
 
 **`openvchange/route_panel.py`** - One route's tabs
 - `RoutePanel`: the Main, Dynamics, and Advanced Settings tabs of one route. Every control acts on the route's own `EffectsChain`, the meters show its own levels, and it has its own `GlobalHotkey`. `preset_controls()` maps each preset key to its control and is the single list that saving, loading, and checking all use. A new setting only needs an entry there
@@ -71,6 +73,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - `apply_devices()` and `apply_stream_settings()` pass what the controls show to the route; the window calls them before each start
 - A new panel pushes every control's value to its route once (`push_settings()`), since a control only reports a value that changes
 - A row shows a new child widget at once (`row.show()`), because Qt would otherwise do so later and the height of the list is computed right away
+- The shortcut field has no clear button of its own: Qt's empties the field without emitting `editingFinished`, so the shortcut stayed registered. **Remove** (`remove_shortcut_button`) takes it away
 
 **`openvchange/audio.py`** - Audio streaming
 - `AudioProcessor`: Qt QObject with callback-based PyAudio streaming

@@ -57,9 +57,15 @@ class DevicePicker:
         self.row.addWidget(self.channel)
         self.fill_channels()
 
-    def fill_devices(self, devices: list[Device], name_host_api: bool) -> None:
-        """List the devices, keeping the current selection where it still exists."""
+    def fill_devices(self, devices: list[Device], name_host_api: bool) -> str | None:
+        """List the devices, keeping the current selection where it still exists.
+
+        Returns what the list showed for the selected device if it is not listed any more,
+        and None otherwise. The first device, if any, is then selected in its place.
+        """
         selected = self.identity()
+        shown = self.device.currentText()
+        gone = None
         self.device.blockSignals(True)
         self.device.clear()
         for device in devices:
@@ -71,10 +77,11 @@ class DevicePicker:
             self.device.addItem(label, device.index)
             self.device.setItemData(self.device.count() - 1, device.identity, DEVICE_IDENTITY_ROLE)
             self.device.setItemData(self.device.count() - 1, channels, DEVICE_CHANNELS_ROLE)
-        if selected is not None:
-            self.select(selected)
+        if selected is not None and not self.select(selected):
+            gone = shown
         self.device.blockSignals(False)
         self.fill_channels()
+        return gone
 
     def fill_channels(self) -> None:
         """List the channels of the selected device, keeping the current one if it has it."""
@@ -542,9 +549,16 @@ class RoutePanel(QWidget):
         shortcut_form = QFormLayout()
         self.hotkey_edit = QKeySequenceEdit()
         self.hotkey_edit.setMaximumSequenceLength(1)
-        self.hotkey_edit.setClearButtonEnabled(True)
+        # No clear button of its own: Qt's empties the field without emitting
+        # editingFinished, so the shortcut would stay in use. Remove does it instead.
         self.hotkey_edit.editingFinished.connect(self.on_hotkey_edited)
-        shortcut_form.addRow("Toggle effects:", self.hotkey_edit)
+        self.remove_shortcut_button = QPushButton("Remove")
+        self.remove_shortcut_button.setToolTip("Stop using a shortcut for this route")
+        self.remove_shortcut_button.clicked.connect(self.on_remove_shortcut)
+        shortcut_row = QHBoxLayout()
+        shortcut_row.addWidget(self.hotkey_edit, stretch=1)
+        shortcut_row.addWidget(self.remove_shortcut_button)
+        shortcut_form.addRow("Toggle effects:", shortcut_row)
         shortcut_group.setLayout(shortcut_form)
         advanced_layout.addWidget(shortcut_group)
 
@@ -558,6 +572,7 @@ class RoutePanel(QWidget):
         shortcut_note.setWordWrap(True)
         advanced_layout.addWidget(shortcut_note)
         self.hotkey_edit.setEnabled(self.hotkey.supported)
+        self.update_shortcut_actions()
 
         advanced_layout.addStretch()
 
@@ -570,13 +585,22 @@ class RoutePanel(QWidget):
 
     # --- devices -------------------------------------------------------------------
 
-    def populate_devices(self, devices: list[Device], show_all: bool) -> None:
-        """Fill the device lists, keeping the current selection where it still exists."""
+    def populate_devices(self, devices: list[Device], show_all: bool) -> list[tuple[str, str, str]]:
+        """Fill the device lists, keeping the current selection where it still exists.
+
+        Returns (side, device, now) for each selected device that is not listed any more:
+        "input" or "output", what its list showed for it, and what the list shows in its
+        place ("" for nothing).
+        """
         self.show_all_devices_checkbox.blockSignals(True)
         self.show_all_devices_checkbox.setChecked(show_all)
         self.show_all_devices_checkbox.blockSignals(False)
-        self.input.fill_devices(devices, name_host_api=show_all)
-        self.output.fill_devices(devices, name_host_api=show_all)
+        lost = []
+        for side, picker in (("input", self.input), ("output", self.output)):
+            gone = picker.fill_devices(devices, name_host_api=show_all)
+            if gone is not None:
+                lost.append((side, gone, picker.device.currentText()))
+        return lost
 
     def apply_devices(self) -> bool:
         """Tell the route which devices and channels are chosen. False if one is missing."""
@@ -881,12 +905,24 @@ class RoutePanel(QWidget):
         else:
             self.status.emit(f"Status: {describe_shortcut(wanted)} now switches the effects")
 
+    def on_remove_shortcut(self) -> None:
+        """Stop using the shortcut, as emptying the field and leaving it does."""
+        self.hotkey_edit.clear()
+        self.on_hotkey_edited()
+
+    def update_shortcut_actions(self) -> None:
+        """Remove is for a shortcut that is in use."""
+        self.remove_shortcut_button.setEnabled(self.hotkey.supported and not self.hotkey.sequence.isEmpty())
+
     def set_shortcut(self, sequence: QKeySequence) -> None:
         """Use this shortcut. Raises HotkeyError, also when another route has it."""
         owner = None if sequence.isEmpty() else self.shortcut_owner(sequence)
         if owner is not None:
             raise HotkeyError(f"{owner} already uses it")
-        self.hotkey.set_sequence(sequence)
+        try:
+            self.hotkey.set_sequence(sequence)
+        finally:
+            self.update_shortcut_actions()
         self.hotkey_edit.setKeySequence(self.hotkey.sequence)
 
     def close_shortcut(self) -> None:

@@ -165,16 +165,33 @@ def test_a_name_that_looks_like_markup_is_shown_as_typed_in_the_restore_tooltip(
     w.close()
 
 
-def test_start_names_the_route_that_lacks_a_device_by_its_name(qapp, fake_pyaudio):
+def test_start_names_the_route_that_lacks_a_device_by_its_name(qapp):
     w = MainWindow()
     w.rename_route(0, "Discord")
-    fake_pyaudio.devices = [device("Microphone", WASAPI, inputs=1, outputs=0)]
-    w.on_refresh_devices()
+    w.route.output.device.setCurrentIndex(-1)
 
     w.on_start()
 
     assert w.status_label.text() == 'Status: Please select both devices for route "Discord"'
     assert not w.audio_processor.running
+    w.close()
+
+
+def test_a_device_gone_at_refresh_is_reported_by_the_name_of_its_route(qapp, fake_pyaudio):
+    w = MainWindow()
+    w.add_route()  # plays on the cable, the output the first route does not use
+    w.rename_route(1, "Discord")
+    fake_pyaudio.devices = [
+        device("Microphone (USB Audio)", WASAPI, inputs=1, outputs=0),
+        device("Speakers (Realtek)", WASAPI, inputs=0, outputs=2),
+    ]
+
+    w.on_refresh_devices()
+
+    assert w.status_label.text() == (
+        'Status: Found 1 input and 1 output devices (the output device of route "Discord", '
+        '"CABLE Input (VB-Audio Virtual Cable)", is not listed any more: "Speakers (Realtek)" is selected in its place)'
+    )
     w.close()
 
 
