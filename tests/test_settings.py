@@ -234,7 +234,9 @@ def test_a_settings_file_that_cannot_be_read_is_left_where_it_is(qapp, settings_
 
     w = MainWindow()
 
-    assert w.status_label.text().startswith("Status: Your saved settings could not be restored: the file could not be read (")
+    assert w.status_label.text().startswith(
+        "Status: Your saved settings could not be restored: the file could not be read ("
+    )
     assert "kept as" not in w.status_label.text()
     assert w.status_label.text().endswith(". Nothing will be saved over it when the window closes")
     assert settings_path.is_dir()
@@ -285,6 +287,20 @@ def test_a_damaged_file_that_cannot_be_set_aside_is_not_written_over_at_close(qa
 
     assert settings_path.read_text() == content
     assert not (settings_path.parent / "settings.json.bad").exists()
+
+
+def test_a_damaged_file_replaces_one_kept_before(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    kept = settings_path.parent / "settings.json.bad"
+    kept.write_text("kept last time")
+    settings_path.write_text("{ broken")
+
+    w = MainWindow()
+
+    assert w.status_label.text().endswith(". It was kept as settings.json.bad")
+    w.close()
+
+    assert kept.read_text() == "{ broken"
 
 
 def test_settings_from_a_newer_version_still_load(qapp, settings_path):
