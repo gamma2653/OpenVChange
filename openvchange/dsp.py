@@ -58,6 +58,14 @@ DEESSER_RELEASE_MS = 50.0
 # Formant shifts smaller than this, about a twentieth of a semitone, are skipped.
 FORMANT_RATIO_MIN = 0.003
 
+# The longest delay, in milliseconds. The delay slider goes this far.
+DELAY_MAX_MS = 10000
+
+
+def delay_buffer_size(sample_rate: int) -> int:
+    """How many samples the delay line needs for the longest delay at a sample rate."""
+    return int(DELAY_MAX_MS * sample_rate / 1000) + 1
+
 # Gain of a fully closed gate. Low enough to be inaudible, and finite so that the
 # gate takes the same time to open however long it has been closed.
 EXPANDER_FLOOR_DB = -80.0
@@ -98,7 +106,8 @@ class EffectsChain:
 
         # Delay (in milliseconds, 0 = no delay)
         self.delay_ms = 0
-        self.delay_buffer_size = 480000  # ~10s at 48kHz
+        # Sized for the sample rate, which changes it (set_sample_rate)
+        self.delay_buffer_size = delay_buffer_size(sample_rate)
         self.delay_buffer = np.zeros(self.delay_buffer_size, dtype=np.float32)
         self.delay_write_pos = 0
 
@@ -152,6 +161,10 @@ class EffectsChain:
     def set_sample_rate(self, sample_rate: int) -> None:
         if sample_rate != self.sample_rate:
             self.formant_shifter = FormantShifter(sample_rate)
+            # The delay line holds the longest delay in samples, so it follows the rate.
+            self.delay_buffer_size = delay_buffer_size(sample_rate)
+            self.delay_buffer = np.zeros(self.delay_buffer_size, dtype=np.float32)
+            self.delay_write_pos = 0
         self.sample_rate = sample_rate
 
     def reset(self) -> None:
@@ -211,7 +224,7 @@ class EffectsChain:
         self.pitch_fade_pos = [i / self.pitch_num_voices for i in range(self.pitch_num_voices)]
 
     def set_delay(self, ms: float) -> None:
-        """Set delay in milliseconds (0 to 10000)."""
+        """Set delay in milliseconds (0 to DELAY_MAX_MS)."""
         self.delay_ms = ms
 
     def set_formant(self, semitones: float) -> None:

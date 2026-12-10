@@ -5,7 +5,7 @@ import sys
 import weakref
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -37,6 +37,9 @@ logger = logging.getLogger(__name__)
 # Longer names would crowd the tab bar.
 ROUTE_NAME_MAX = 40
 
+# How often the streams are checked while audio runs, in milliseconds.
+STREAM_CHECK_MS = 500
+
 
 def clean_route_name(text):
     """A route name on one line, without surrounding spaces, and not too long. Empty means none."""
@@ -58,6 +61,12 @@ class MainWindow(QMainWindow):
         self.audio_processor = AudioProcessor()
         self.audio_processor.levels_changed.connect(self.update_level_meters)
         self.audio_processor.error_occurred.connect(self.on_audio_error)
+
+        # A stream whose device goes away just stops, without an error. This looks for
+        # that while audio runs; the engine reports it through error_occurred.
+        self.stream_watch = QTimer(self)
+        self.stream_watch.setInterval(STREAM_CHECK_MS)
+        self.stream_watch.timeout.connect(self.audio_processor.check_streams)
 
         # One panel per route of the engine, in the same order.
         self.routes = []
@@ -545,6 +554,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Status: Could not start audio: {e}")
             return
 
+        self.stream_watch.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.set_locked(True)
@@ -552,6 +562,7 @@ class MainWindow(QMainWindow):
 
     def on_stop(self):
         """Stop audio processing."""
+        self.stream_watch.stop()
         self.audio_processor.stop()
 
         self.start_button.setEnabled(True)

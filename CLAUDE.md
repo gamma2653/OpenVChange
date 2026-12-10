@@ -77,6 +77,8 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Holds `routes`. A `Route` is an input device (or one channel of it), its own `EffectsChain` and bypass, and an output device (or one channel of it). Routes are independent: two may share an input or an output. `.effects` is the chain of the first route
 - A single route with no channel picked opens one full-duplex stream, as the app always did. Anything else opens one stream per device: input callbacks run the effects of the routes that start there and write each to its `Link`, output callbacks read the links of the routes that end there, sum them, and limit the sum where more than one route arrives
 - Routes must not be added, removed, or rewired while streams are open: the audio threads use them without a lock
+- A stream whose device goes away (unplugged, changed) stops without a callback or an error. `check_streams()` asks each stream whether it is still active and reports one that is not through `fail()`, naming its devices (`stream_devices`, parallel to `streams`). The window calls it every `STREAM_CHECK_MS` while audio runs (`MainWindow.stream_watch`)
+- `stop()` closes every stream even when stopping it fails
 - Converts 16-bit PCM to float and back, emits the level meter signal per route, and handles the bypass of each route
 - A device is opened with one channel when no channel of it is picked, and with all of its channels otherwise, or when it refuses one (`stream_channels()`). PyAudio takes a single channel count per stream, which is why picking a channel rules out the full-duplex stream
 - Owns the only `PyAudio` instance (`.pa`). PortAudio scans for devices once, when its first instance is created, and further instances share that scan. Creating a second instance therefore finds nothing new; `refresh_devices()` shuts PortAudio down and starts it again, which is only possible while no stream is open
@@ -165,7 +167,7 @@ The slider ranges are wider than is useful for most voices, and users have prese
 
 ## Technical Specs
 
-- Sample Rate: negotiated at each start. The first of 48000, 44100, 96000, 32000, 22050, 16000 Hz that every device in use supports. All streams run at that one rate
+- Sample Rate: negotiated at each start. The first of 48000, 44100, 96000, 32000, 22050, 16000 Hz that every device in use supports, then the rate each device is set to (WASAPI in shared mode takes only that one). With none in common, start fails with `AudioStartError` naming each device's rate. All streams run at that one rate
 - Buffer Size: 128 to 4096 samples, 1024 by default, per route. A device that several routes use is opened with the largest of their buffer sizes
 - Audio Format: 16-bit PCM. Routes are mono; a stream has more channels only to pick one of them
 - Delay added by a link: two bursts at most, where a burst is the buffer size or 10 ms, whichever is longer
@@ -175,6 +177,7 @@ The slider ranges are wider than is useful for most voices, and users have prese
 ## Key Implementation Details
 
 - A route's "Enable Effects" checkbox sets its `effects_enabled`; when off, `AudioProcessor.run()` returns the input untouched (after emitting the level meter signal) and calls `reset_effect_states()` so re-enabling starts clean
+- The delay line holds `DELAY_MAX_MS` at the chain's sample rate (`dsp.delay_buffer_size()`); `set_sample_rate()` resizes it when the rate changes
 - `EffectsChain.filtered()` keeps each filter with the settings it was designed for, and designs it again only when those or the sample rate change. A filter that is switched off is dropped, so that it starts afresh
 - The audio callback has one buffer's worth of time per buffer (21 ms at 1024 samples and 48 kHz). Avoid per-sample Python loops over NumPy arrays in `dsp.py`; they are what made the engine miss that budget
 - Pitch shift uses a circular buffer with overlapping read pointers (4 by default) and a crossfade between them. Read positions advance by repeated addition; the vectorised code reproduces that with `np.add.accumulate`, cut where a voice wraps or restarts its fade
