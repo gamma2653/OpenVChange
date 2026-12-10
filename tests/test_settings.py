@@ -251,9 +251,10 @@ def test_a_settings_file_that_could_not_be_read_is_not_written_over_at_close(qap
         raise SettingsError("the file could not be read (permission denied)")
 
     # Held by another program while the window opens, and let go before it closes.
+    readable = settings.load
     monkeypatch.setattr(settings, "load", locked)
     w = MainWindow()
-    monkeypatch.setattr(settings, "load", settings.__dict__["load"])
+    monkeypatch.setattr(settings, "load", readable)
 
     assert w.status_label.text() == (
         "Status: Your saved settings could not be restored: the file could not be read (permission denied). "

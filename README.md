@@ -126,7 +126,7 @@ A single route runs both of its devices as one stream. More routes run each devi
 
 ### Where settings are kept
 
-In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`. Deleting the file returns the app to its defaults. If the file cannot be used (for example after a mistake while editing it by hand), the app starts with its defaults and renames the file `settings.json.bad`, so it is not lost when the window closes; mend it and rename it back to use it again. If the file cannot be read (another program holds it) or cannot be renamed, the app leaves it as it is and does not save its settings when the window closes, so the file is not written over.
+In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`. Deleting the file returns the app to its defaults. If the file cannot be used (for example after a mistake while editing it by hand), the app starts with its defaults and renames the file `settings.json.bad` (replacing an earlier one), so it is not lost when the window closes. To use it again, close the app first, then mend it and rename it back: closing the window saves the settings in use as `settings.json`. If the file cannot be read (another program holds it) or cannot be renamed, the app leaves it as it is and does not save its settings when the window closes, so the file is not written over.
 
 Your presets are in the `Presets` folder beside it, `%APPDATA%\OpenVChange\Presets` on Windows, one `.json` file each. Deleting `settings.json` leaves them alone.
 
