@@ -196,7 +196,7 @@ RESERVED = {
     "PRN",
     "AUX",
     "NUL",
-    *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789┬╣┬▓┬│"),
+    *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789¹²³"),
 }
 
 

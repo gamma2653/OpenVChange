@@ -144,8 +144,8 @@ def test_names_a_preset_can_have(text, name):
         ("COM1.old", 'Windows does not allow "COM1.old" as a file name'),
         ("COM0", 'Windows does not allow "COM0" as a file name'),
         ("LPT0", 'Windows does not allow "LPT0" as a file name'),
-        ("com┬▓", 'Windows does not allow "com┬▓" as a file name'),
-        ("LPT┬│.txt", 'Windows does not allow "LPT┬│.txt" as a file name'),
+        ("com²", 'Windows does not allow "com²" as a file name'),
+        ("LPT³.txt", 'Windows does not allow "LPT³.txt" as a file name'),
         ("neutral", '"neutral" is the name of a built-in preset'),
     ],
 )
@@ -155,7 +155,7 @@ def test_names_a_preset_cannot_have(text, problem):
 
 
 @pytest.mark.parametrize("port", ["COM", "lpt"])
-@pytest.mark.parametrize("digit", [*"0123456789", "┬╣", "┬▓", "┬│"])
+@pytest.mark.parametrize("digit", [*"0123456789", "¹", "²", "³"])
 @pytest.mark.parametrize("extension", ["", ".txt", ".json"])
 def test_no_port_can_name_a_preset(port, digit, extension):
     name = f"{port}{digit}{extension}"
