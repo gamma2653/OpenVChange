@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from openvchange import __version__, presets, resources, settings
 from openvchange.audio import AudioProcessor, AudioStartError
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
+from openvchange.devicewatch import DeviceWatcher
 from openvchange.hotkey import HotkeyError
 from openvchange.route_panel import DEVICE_IDENTITY_ROLE, RoutePanel
 from openvchange.widgets import PresetList, StatusLine
@@ -39,6 +40,11 @@ ROUTE_NAME_MAX = 40
 
 # How often the streams are checked while audio runs, in milliseconds.
 STREAM_CHECK_MS = 500
+
+# After a device stopped responding, it is looked for this often, in milliseconds, and
+# this many times, before the window gives up.
+RECONNECT_MS = 2000
+RECONNECT_ATTEMPTS = 30
 
 
 def clean_route_name(text):
@@ -61,12 +67,28 @@ class MainWindow(QMainWindow):
         self.audio_processor = AudioProcessor()
         self.audio_processor.levels_changed.connect(self.update_level_meters)
         self.audio_processor.error_occurred.connect(self.on_audio_error)
+        self.audio_processor.stream_lost.connect(self.on_stream_lost)
 
         # A stream whose device goes away just stops, without an error. This looks for
-        # that while audio runs; the engine reports it through error_occurred.
+        # that while audio runs, and shows the dropouts of each route.
         self.stream_watch = QTimer(self)
         self.stream_watch.setInterval(STREAM_CHECK_MS)
-        self.stream_watch.timeout.connect(self.audio_processor.check_streams)
+        self.stream_watch.timeout.connect(self.watch_streams)
+
+        # After a device went away: looks for it until it is back, then starts again.
+        self.reconnect_timer = QTimer(self)
+        self.reconnect_timer.setInterval(RECONNECT_MS)
+        self.reconnect_timer.timeout.connect(self.try_reconnect)
+        self.reconnect_attempts = 0
+        self.reconnect_wanted = []  # per route, the device, channel and name on each side
+        self.reconnect_notes = []  # what kept the last attempt from starting
+        self.lost_devices = ""
+
+        # Windows says when devices are plugged in or removed. While audio runs the lists
+        # cannot be brought up to date, so that waits for Stop.
+        self.device_watch = DeviceWatcher(self)
+        self.device_watch.changed.connect(self.on_devices_changed)
+        self.devices_changed = False
 
         # One panel per route of the engine, in the same order.
         self.routes = []
@@ -225,7 +247,7 @@ class MainWindow(QMainWindow):
                 button = self.tabs.tabBar().tabButton(index, side)
                 if button is not None:
                     button.setVisible(len(self.routes) > 1)
-                    button.setEnabled(not self.audio_processor.running)
+                    button.setEnabled(not self.audio_active())
 
     def route_title(self, index):
         """What the tab of a route says: its name, or its number."""
@@ -327,6 +349,40 @@ class MainWindow(QMainWindow):
         if lost:
             status += f" ({'; '.join(lost)})"
         self.status_label.setText(status)
+
+    def rescan_devices(self):
+        """Look for devices again. Returns notes on what changed, for the status line.
+
+        Names the listed devices that were plugged in or removed, then each selected
+        device that is gone, as populate_devices does. Only while no stream is open.
+        """
+        before = {device.identity: device.name for device in self.devices()}
+        self.audio_processor.refresh_devices()
+        lost = self.populate_devices()
+        after = {device.identity: device.name for device in self.devices()}
+        notes = []
+        added = [f'"{name}"' for identity, name in after.items() if identity not in before]
+        removed = [f'"{name}"' for identity, name in before.items() if identity not in after]
+        if added:
+            notes.append(f"plugged in: {', '.join(added)}")
+        if removed:
+            notes.append(f"removed: {', '.join(removed)}")
+        return notes + lost
+
+    def on_devices_changed(self):
+        """Windows says devices were plugged in or removed."""
+        if self.closed:
+            return
+        if self.reconnect_timer.isActive():
+            self.reconnect_timer.start()  # the next attempt counts from this one
+            self.try_reconnect()
+            return
+        if self.audio_processor.running:
+            self.devices_changed = True  # PortAudio cannot look while a stream is open
+            return
+        notes = self.rescan_devices()
+        if notes:
+            self.status_label.setText(f"Status: Devices changed ({'; '.join(notes)})")
 
     # --- presets -------------------------------------------------------------------
 
@@ -590,16 +646,36 @@ class MainWindow(QMainWindow):
         except AudioStartError as e:
             self.status_label.setText(f"Status: Could not start audio: {e}")
             return
+        self.show_running("Status: Running")
 
+    def show_running(self, status):
+        """Show that audio runs: watch the streams, lock what cannot change, count dropouts from zero."""
         self.stream_watch.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.set_locked(True)
-        self.status_label.setText("Status: Running")
+        for panel in self.routes:
+            panel.show_dropouts(0)
+        self.status_label.setText(status)
+
+    def audio_active(self):
+        """Whether audio runs, or is to run again once a lost device is back."""
+        return self.audio_processor.running or self.reconnect_timer.isActive()
 
     def on_stop(self):
-        """Stop audio processing."""
+        """Stop audio processing, or stop waiting for a lost device to come back."""
+        notes = self.reconnect_notes if self.reconnect_timer.isActive() else []
+        self.stop_audio()
+        if self.devices_changed:
+            self.devices_changed = False
+            notes = notes + self.rescan_devices()
+        self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})" if notes else "Status: Stopped")
+
+    def stop_audio(self):
+        """Stop the streams and any wait for a lost device, and unlock the controls."""
         self.stream_watch.stop()
+        self.reconnect_timer.stop()
+        self.reconnect_notes = []
         self.audio_processor.stop()
 
         self.start_button.setEnabled(True)
@@ -608,7 +684,97 @@ class MainWindow(QMainWindow):
         for panel in self.routes:
             panel.apply_stream_settings()
             panel.reset_level_meters()
-        self.status_label.setText("Status: Stopped")
+            panel.show_dropouts(self.audio_processor.dropouts(panel.route))
+
+    def watch_streams(self):
+        """Show the dropouts of each route, and look for a stream that stopped by itself."""
+        for panel in self.routes:
+            panel.show_dropouts(self.audio_processor.dropouts(panel.route))
+        self.audio_processor.check_streams()
+
+    def on_stream_lost(self, devices):
+        """A device stopped responding while audio ran: stop, and start again once it is back.
+
+        Until then the controls stay locked, as while running, and Stop gives up waiting.
+        """
+        self.stream_watch.stop()
+        self.audio_processor.stop()
+        for panel in self.routes:
+            panel.reset_level_meters()
+            panel.show_dropouts(self.audio_processor.dropouts(panel.route))
+        self.reconnect_wanted = [
+            {
+                side: (picker.identity(), picker.channel.currentData(), picker.device.currentText())
+                for side, picker in (("input", panel.input), ("output", panel.output))
+            }
+            for panel in self.routes
+        ]
+        self.lost_devices = devices
+        self.reconnect_attempts = 0
+        self.reconnect_notes = []
+        self.devices_changed = False  # every attempt looks for devices again
+        self.reconnect_timer.start()
+        self.status_label.setText(f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up")
+
+    def try_reconnect(self):
+        """Look for the devices again, and start once every route has its own devices back.
+
+        A route is only started on the devices it had. A list that had to select another
+        device in place of a lost one is set back as soon as that one is listed again, and
+        until then nothing starts: the voice must not go somewhere the user did not choose.
+        Gives up after RECONNECT_ATTEMPTS.
+        """
+        if self.closed:
+            return
+        self.reconnect_attempts += 1
+        self.audio_processor.refresh_devices()
+        self.populate_devices()
+        several = len(self.routes) > 1
+        missing = []
+        notes = []
+        for index, (panel, wanted) in enumerate(zip(self.routes, self.reconnect_wanted)):
+            of_route = f" of {self.route_label(index)}" if several else ""
+            for side, picker in (("input", panel.input), ("output", panel.output)):
+                identity, channel, shown = wanted[side]
+                if picker.restore(identity, channel):
+                    continue
+                missing.append(shown)
+                now = picker.device.currentText()
+                instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
+                notes.append(f'the {side} device{of_route}, "{shown}", is not back: {instead}')
+
+        problem = None
+        if not missing:
+            for panel in self.routes:
+                panel.apply_devices()
+                panel.apply_stream_settings()
+            try:
+                self.audio_processor.start()
+            except AudioStartError as e:
+                problem = str(e)
+                notes = [f"it could not be started: {problem}"]
+            else:
+                self.reconnect_timer.stop()
+                self.reconnect_notes = []
+                self.show_running(f"Status: Running again after {self.lost_devices} stopped responding")
+                return
+
+        self.reconnect_notes = notes
+        if self.reconnect_attempts >= RECONNECT_ATTEMPTS:
+            seconds = RECONNECT_ATTEMPTS * RECONNECT_MS // 1000
+            lost = self.lost_devices
+            self.stop_audio()
+            self.status_label.setText(
+                f"Status: Stopped: could not reconnect within {seconds} seconds after {lost} stopped responding "
+                f"({'; '.join(notes)})"
+            )
+        elif missing:
+            waiting = ", ".join(f'"{name}"' for name in dict.fromkeys(missing))
+            self.status_label.setText(f"Status: Waiting for {waiting} to come back; press Stop to give up")
+        else:
+            self.status_label.setText(
+                f"Status: Could not reconnect yet ({problem}); trying again, press Stop to give up"
+            )
 
     def set_locked(self, locked):
         """Lock what cannot change while audio is running: devices, stream settings, the routes."""
@@ -714,6 +880,9 @@ class MainWindow(QMainWindow):
         if not self.closed:
             self.closed = True
             self.save_settings()
+        self.stream_watch.stop()
+        self.reconnect_timer.stop()
+        self.device_watch.close()
         for panel in self.routes:
             panel.close_shortcut()
         self.audio_processor.shut_down()

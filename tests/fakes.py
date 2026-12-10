@@ -73,23 +73,24 @@ class FakeStream:
     def is_active(self) -> bool:
         return self.started
 
-    def feed(self, data: bytes) -> bytes | None:
+    def feed(self, data: bytes, status: int = 0) -> bytes | None:
         """Push one input buffer through the callback, as PortAudio would.
 
+        `status` holds PortAudio's flags for the buffer, such as pyaudio.paInputOverflow.
         Returns what the stream plays in return, which is nothing for an input stream.
         """
         assert self.callback is not None, "stream was opened without a callback"
         assert self.kwargs["input"], "fed a stream that does not capture"
         frames = len(data) // (2 * self.kwargs["channels"])
-        out, flag = self.callback(data, frames, {}, 0)
+        out, flag = self.callback(data, frames, {}, status)
         assert flag == pyaudio.paContinue
         return out
 
-    def pull(self, frames: int) -> bytes:
-        """Ask an output stream for its next buffer, as PortAudio would."""
+    def pull(self, frames: int, status: int = 0) -> bytes:
+        """Ask an output stream for its next buffer, as PortAudio would, with PortAudio's flags."""
         assert self.callback is not None, "stream was opened without a callback"
         assert self.kwargs["output"] and not self.kwargs["input"], "pulled from a stream that captures"
-        out, flag = self.callback(None, frames, {}, 0)
+        out, flag = self.callback(None, frames, {}, status)
         assert flag == pyaudio.paContinue
         assert len(out) == frames * 2 * self.kwargs["channels"]
         return out

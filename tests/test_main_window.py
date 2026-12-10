@@ -5,12 +5,13 @@ import json
 import time
 import weakref
 
+import pyaudio
 import pytest
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QTabBar
 
-from openvchange.__main__ import MainWindow
+from openvchange.__main__ import RECONNECT_ATTEMPTS, RECONNECT_MS, MainWindow
 from openvchange.audio import Levels
-from tests.fakes import WASAPI, FakePyAudio, device
+from tests.fakes import DEFAULT_DEVICES, MME, WASAPI, FakePyAudio, device
 from tests.helpers import sine, to_pcm
 
 
@@ -583,7 +584,29 @@ def test_processing_failure_stops_the_stream_and_is_shown(window):
     assert not window.stop_button.isEnabled()
 
 
-def test_a_device_that_goes_away_while_running_stops_audio_and_is_shown(qapp, window):
+LOST = "Microphone (USB Audio) and Speakers (Realtek)"
+CABLE = "CABLE Input (VB-Audio Virtual Cable)"
+HEADSET = device("Headset Microphone", WASAPI, inputs=1, outputs=0)
+
+
+def lose_device(window):
+    """Leave the first stream as PortAudio leaves one whose device was unplugged, and let the window look."""
+    window.audio_processor.streams[0].started = False
+    window.watch_streams()
+
+
+def without(name):
+    return [d for d in DEFAULT_DEVICES if d["name"] != name]
+
+
+def devices_of(window):
+    """The input and output device of the one stream that runs, by name."""
+    (stream,) = window.audio_processor.streams
+    info = window.audio_processor.pa.get_device_info_by_index
+    return info(stream.kwargs["input_device_index"])["name"], info(stream.kwargs["output_device_index"])["name"]
+
+
+def test_a_device_that_goes_away_while_running_is_waited_for(qapp, window):
     window.stream_watch.setInterval(1)
     window.on_start()
     assert window.stream_watch.isActive()
@@ -591,18 +614,210 @@ def test_a_device_that_goes_away_while_running_stops_audio_and_is_shown(qapp, wi
 
     stream.started = False  # as PortAudio leaves a stream whose device was unplugged
     deadline = time.monotonic() + 5.0
-    while window.audio_processor.running and time.monotonic() < deadline:
+    while not window.reconnect_timer.isActive() and time.monotonic() < deadline:
         qapp.processEvents()
         time.sleep(0.005)
 
-    text = window.status_label.text()
-    assert text.startswith("Status: Stopped after an audio error: ")
-    assert text.endswith("stopped responding. A device may have been unplugged or changed: press Refresh, then Start.")
+    assert window.status_label.text() == f"Status: {LOST} stopped responding. Trying to reconnect; press Stop to give up"
     assert not window.audio_processor.running
     assert stream.closed
+    assert window.reconnect_timer.isActive()
+    assert not window.stream_watch.isActive()
+    # Still in use: Stop gives up, and nothing can be rewired meanwhile.
+    assert not window.start_button.isEnabled()
+    assert window.stop_button.isEnabled()
+    assert not window.route.input.device.isEnabled()
+
+
+def test_audio_starts_again_on_the_same_devices_once_they_are_back(window):
+    window.on_start()
+    lose_device(window)
+
+    window.try_reconnect()
+
+    assert window.audio_processor.running
+    assert devices_of(window) == ("Microphone (USB Audio)", "Speakers (Realtek)")
+    assert window.status_label.text() == f"Status: Running again after {LOST} stopped responding"
+    assert not window.reconnect_timer.isActive()
+    assert window.stream_watch.isActive()
+    assert window.stop_button.isEnabled()
+    assert not window.route.input.device.isEnabled()
+
+
+def test_nothing_starts_until_the_device_that_went_away_is_listed_again(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+
+    window.try_reconnect()
+
+    assert not window.audio_processor.running
+    assert window.reconnect_timer.isActive()
+    assert window.status_label.text() == f'Status: Waiting for "{CABLE}" to come back; press Stop to give up'
+    assert not window.route.output.device.isEnabled()
+
+    # Back, at another place in the list, as after any refresh.
+    FakePyAudio.devices = [device("Headset", WASAPI, inputs=1, outputs=2), *DEFAULT_DEVICES]
+    window.try_reconnect()
+
+    assert window.audio_processor.running
+    assert devices_of(window) == ("Microphone (USB Audio)", CABLE)
+    assert window.route.output.device.currentText() == CABLE
+
+
+def test_stop_gives_up_waiting_and_says_what_is_missing(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+    window.try_reconnect()
+
+    window.on_stop()
+
+    assert not window.reconnect_timer.isActive()
+    assert window.status_label.text() == (
+        f'Status: Stopped (the output device, "{CABLE}", is not back: "Speakers (Realtek)" is selected in its place)'
+    )
     assert window.start_button.isEnabled()
     assert not window.stop_button.isEnabled()
-    assert not window.stream_watch.isActive()
+    assert window.route.output.device.isEnabled()
+
+
+def test_waiting_ends_after_a_while(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+
+    for _ in range(RECONNECT_ATTEMPTS):
+        window.try_reconnect()
+
+    seconds = RECONNECT_ATTEMPTS * RECONNECT_MS // 1000
+    assert window.status_label.text() == (
+        f"Status: Stopped: could not reconnect within {seconds} seconds after Microphone (USB Audio) and {CABLE} "
+        f'stopped responding (the output device, "{CABLE}", is not back: "Speakers (Realtek)" is selected in its place)'
+    )
+    assert not window.reconnect_timer.isActive()
+    assert not window.audio_processor.running
+    assert window.start_button.isEnabled()
+
+
+def test_a_device_that_is_listed_but_cannot_be_opened_yet_is_tried_again(window):
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.open_error = OSError(-9985, "Device unavailable")
+
+    window.try_reconnect()
+
+    assert not window.audio_processor.running
+    assert window.reconnect_timer.isActive()
+    assert window.status_label.text() == (
+        "Status: Could not reconnect yet (Device unavailable); trying again, press Stop to give up"
+    )
+
+    FakePyAudio.open_error = None
+    window.try_reconnect()
+
+    assert window.audio_processor.running
+
+
+def test_routes_cannot_be_changed_while_waiting_for_a_device(window):
+    window.add_route()
+    window.on_start()
+    lose_device(window)
+
+    window.rename_route(0, "Discord")  # names the tabs again
+
+    assert window.reconnect_timer.isActive()
+    assert not window.add_route_button.isEnabled()
+    for index in range(2):
+        for side in (QTabBar.ButtonPosition.LeftSide, QTabBar.ButtonPosition.RightSide):
+            button = window.tabs.tabBar().tabButton(index, side)
+            assert button is None or not button.isEnabled()
+
+
+def test_a_device_change_while_waiting_tries_at_once(window):
+    window.route.output.device.setCurrentIndex(1)
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.devices = without(CABLE)
+    window.try_reconnect()
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+
+    window.on_devices_changed()
+
+    assert window.audio_processor.running
+    assert devices_of(window) == ("Microphone (USB Audio)", CABLE)
+
+
+def test_dropouts_are_shown_on_the_route_they_happen_on(window):
+    assert window.route.dropouts_label.text() == "0"
+    window.on_start()
+    stream = window.audio_processor.pa.streams[0]
+    for _ in range(2):
+        stream.feed(bytes(2048), status=pyaudio.paOutputUnderflow)
+
+    window.watch_streams()
+
+    assert window.route.dropouts_label.text() == "2"
+
+
+def test_dropouts_stay_shown_after_stop_and_count_from_zero_at_start(window):
+    window.on_start()
+    window.audio_processor.pa.streams[0].feed(bytes(2048), status=pyaudio.paInputOverflow)
+
+    window.on_stop()
+    assert window.route.dropouts_label.text() == "1"
+
+    window.on_start()
+    assert window.route.dropouts_label.text() == "0"
+
+
+def test_a_device_plugged_in_while_stopped_is_listed_and_named(window):
+    FakePyAudio.devices = [*DEFAULT_DEVICES, HEADSET]
+
+    window.on_devices_changed()
+
+    assert "Headset Microphone" in combo_items(window.route.input.device)
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+    assert window.status_label.text() == 'Status: Devices changed (plugged in: "Headset Microphone")'
+
+
+def test_a_selected_device_removed_while_stopped_is_named_with_what_replaces_it(window):
+    window.route.output.device.setCurrentIndex(1)
+    FakePyAudio.devices = without(CABLE)
+
+    window.on_devices_changed()
+
+    assert window.status_label.text() == (
+        f'Status: Devices changed (removed: "{CABLE}"; the output device, "{CABLE}", is not listed any more: '
+        '"Speakers (Realtek)" is selected in its place)'
+    )
+
+
+def test_a_change_to_no_listed_device_is_not_mentioned(window):
+    FakePyAudio.devices = [*DEFAULT_DEVICES, device("Line In (MME)", MME, inputs=2, outputs=0)]
+
+    window.on_devices_changed()
+
+    assert window.status_label.text() == "Status: Stopped"
+
+
+def test_devices_that_change_while_running_are_listed_at_stop(window):
+    window.on_start()
+    FakePyAudio.devices = [*DEFAULT_DEVICES, HEADSET]
+
+    window.on_devices_changed()
+
+    assert window.audio_processor.running
+    assert window.status_label.text() == "Status: Running"
+    assert "Headset Microphone" not in combo_items(window.route.input.device)
+
+    window.on_stop()
+
+    assert "Headset Microphone" in combo_items(window.route.input.device)
+    assert window.status_label.text() == 'Status: Stopped (plugged in: "Headset Microphone")'
 
 
 def test_streams_are_watched_only_while_running(window):

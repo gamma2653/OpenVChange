@@ -1,6 +1,7 @@
 """The engine with more than one route: one stream per device, linked."""
 
 import numpy as np
+import pyaudio
 import pytest
 
 from openvchange.audio import AudioProcessor, AudioStartError, Route
@@ -135,17 +136,47 @@ def test_stop_closes_every_stream():
 def test_an_output_that_goes_away_is_named_and_silences_every_route(qapp):
     p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
     p.start()
-    errors = []
-    p.error_occurred.connect(errors.append)
+    lost = []
+    p.stream_lost.connect(lost.append)
     playing(p, CABLE).started = False  # its device was unplugged
 
     p.check_streams()
 
-    assert errors == [
-        "Cable stopped responding. A device may have been unplugged or changed: press Refresh, then Start."
-    ]
+    assert lost == ["Cable"]
     pump(p, {MIC_A: tone(440.0)}, blocks=2)
     assert not np.frombuffer(playing(p, SPEAKERS).pull(BLOCK), dtype=np.int16).any()
+
+
+def test_an_input_overflow_counts_for_every_route_that_starts_there(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE), (MIC_B, CABLE))
+    p.start()
+
+    capturing(p, MIC_A).feed(bytes(2 * BLOCK), status=pyaudio.paInputOverflow)
+
+    assert [p.dropouts(route) for route in p.routes] == [1, 1, 0]
+
+
+def test_an_output_underflow_counts_for_the_routes_that_end_there(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE), (MIC_B, CABLE))
+    p.start()
+
+    playing(p, CABLE).pull(BLOCK, status=pyaudio.paOutputUnderflow)
+
+    assert [p.dropouts(route) for route in p.routes] == [0, 1, 1]
+
+
+def test_a_link_that_runs_dry_is_a_dropout_of_its_route_and_is_kept_after_stop(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    p.start()
+    pump(p, {MIC_A: tone(440.0)}, blocks=4)
+    assert [p.dropouts(route) for route in p.routes] == [0, 0]
+
+    for _ in range(3):  # the speakers go on without the microphone
+        playing(p, SPEAKERS).pull(BLOCK)
+
+    assert [p.dropouts(route) for route in p.routes] == [1, 0]
+    p.stop()
+    assert [p.dropouts(route) for route in p.routes] == [1, 0]
 
 
 def test_a_stream_that_cannot_be_opened_closes_the_ones_that_were(monkeypatch):

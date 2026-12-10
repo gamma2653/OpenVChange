@@ -347,6 +347,14 @@ class RoutePanel(QWidget):
             "Peak level in dB below full scale. The red light means the output is being "
             "pushed past full scale and is distorting. Turn the gain down."
         )
+        self.dropouts_label = QLabel()
+        self.dropouts_label.setToolTip(
+            "How many times the audio of this route skipped since it was started: a device "
+            "asked for audio that was not ready, or audio came faster than it was taken. If "
+            "this keeps counting, raise the buffer size under Advanced Settings."
+        )
+        meter_layout.addRow("Dropouts:", self.dropouts_label)
+        self.show_dropouts(0)
         meter_group.setLayout(meter_layout)
         main_layout.addWidget(meter_group)
 
@@ -877,6 +885,10 @@ class RoutePanel(QWidget):
         self.output_meter.update_level(levels.output_db, levels.output_clipped, levels.seconds)
         self.input_level_label.setText(self.input_meter.readout())
         self.output_level_label.setText(self.output_meter.readout())
+
+    def show_dropouts(self, count: int) -> None:
+        """Show how many times the audio of the route skipped since it was started."""
+        self.dropouts_label.setText(str(count))
 
     def reset_level_meters(self) -> None:
         """Show silence, as when nothing is running."""

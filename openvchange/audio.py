@@ -87,6 +87,13 @@ INPUT_FULL_SCALE = 32767 / 32768
 # Tried in this order. The first that every device in use supports is taken.
 SAMPLE_RATES = (48000, 44100, 96000, 32000, 22050, 16000)
 
+# The status flags with which PortAudio tells a callback that audio was lost on the way:
+# input that came too late or was thrown away, output that ran dry or was thrown away.
+# A buffer that carries any of them counts as one dropout. Priming the output is not one.
+DROPOUT_FLAGS = (
+    pyaudio.paInputUnderflow | pyaudio.paInputOverflow | pyaudio.paOutputUnderflow | pyaudio.paOutputOverflow
+)
+
 
 class Route:
     """One way through the app: an input, a chain of effects, and an output.
@@ -108,6 +115,10 @@ class Route:
         # Carries the audio from the input stream to the output stream, while the
         # two are separate streams.
         self.link: Link | None = None
+
+        # Buffers PortAudio flagged as a dropout (DROPOUT_FLAGS) since the streams were
+        # last started. AudioProcessor.dropouts() adds the gaps of the link.
+        self.dropouts = 0
         self.reset_meters()
 
     def reset_meters(self) -> None:
@@ -138,6 +149,11 @@ class AudioProcessor(QObject):
     # thread. The streams keep running but output silence until they are restarted.
     error_occurred = Signal(str)
 
+    # A stream stopped by itself, as one does when its device is unplugged or changed.
+    # Carries the names of its devices. Emitted once, from check_streams(), in the GUI
+    # thread. Everything is silent from then on, until the streams are started again.
+    stream_lost = Signal(str)
+
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.running = False
@@ -153,6 +169,7 @@ class AudioProcessor(QObject):
         # Set when processing has failed. Nothing but silence goes out until a restart.
         self.failed = False
         self._failure_lock = threading.Lock()
+        self._dropout_lock = threading.Lock()
 
         self.pa = pyaudio.PyAudio()
 
@@ -364,12 +381,32 @@ class AudioProcessor(QObject):
             self.failed = True
         self.error_occurred.emit(describe(error))
 
+    def count_dropouts(self, routes: list[Route], status: int) -> None:
+        """Count a dropout on each of these routes if PortAudio's status flags report one.
+
+        Called from the audio threads. The input and the output stream of a route run in
+        threads of their own, so the count is kept under a lock, which is only taken when
+        a flag is set.
+        """
+        if not status & DROPOUT_FLAGS or not self.running or self.failed:
+            return
+        with self._dropout_lock:
+            for route in routes:
+                route.dropouts += 1
+
+    def dropouts(self, route: Route) -> int:
+        """How many times the audio of a route skipped since the streams were last started."""
+        link = route.link
+        return route.dropouts + (link.gaps if link is not None else 0)
+
     def duplex_callback(self, route: Route) -> StreamCallback:
         """The callback of a stream that takes a route in and plays it straight back out."""
+        routes = [route]
 
         def callback(
             in_data: bytes | None, frame_count: int, time_info: Mapping[str, float], status: int
         ) -> tuple[bytes, int]:
+            self.count_dropouts(routes, status)
             silence = bytes(frame_count * 2)
             if not self.running or self.failed or in_data is None:
                 return (silence, pyaudio.paContinue)
@@ -391,6 +428,7 @@ class AudioProcessor(QObject):
         def callback(
             in_data: bytes | None, frame_count: int, time_info: Mapping[str, float], status: int
         ) -> tuple[None, int]:
+            self.count_dropouts(routes, status)
             if not self.running or self.failed or in_data is None:
                 return (None, pyaudio.paContinue)
 
@@ -421,6 +459,7 @@ class AudioProcessor(QObject):
         def callback(
             in_data: bytes | None, frame_count: int, time_info: Mapping[str, float], status: int
         ) -> tuple[bytes, int]:
+            self.count_dropouts(routes, status)
             silence = bytes(frame_count * channels * 2)
             if not self.running or self.failed:
                 return (silence, pyaudio.paContinue)
@@ -473,6 +512,7 @@ class AudioProcessor(QObject):
                 route.effects.set_sample_rate(self.sample_rate)
                 route.effects.reset()
                 route.reset_meters()
+                route.dropouts = 0
 
             if len(self.routes) == 1 and {*inputs.values(), *outputs.values()} == {1}:
                 (route,) = self.routes
@@ -555,8 +595,9 @@ class AudioProcessor(QObject):
         """Report a stream that has stopped by itself, as one does when its device goes away.
 
         PortAudio calls no callback and raises nothing when that happens: the stream just
-        stops. Called from the GUI thread while audio runs. A stopped stream is a failure
-        like any other: everything goes silent and `error_occurred` says which device.
+        stops. Called from the GUI thread while audio runs. Everything goes silent, as after
+        a failure, and `stream_lost` names the devices of the stream, once. It is not an
+        error: the window stops the streams and waits for the devices to come back.
         """
         if not self.running or self.failed:
             return
@@ -568,12 +609,11 @@ class AudioProcessor(QObject):
                 active = False
             if not active:
                 logger.warning("The audio stream of %s stopped by itself", devices)
-                self.fail(
-                    RuntimeError(
-                        f"{devices} stopped responding. "
-                        "A device may have been unplugged or changed: press Refresh, then Start."
-                    )
-                )
+                with self._failure_lock:
+                    if self.failed:
+                        return
+                    self.failed = True
+                self.stream_lost.emit(devices)
                 return
 
     def stop(self) -> None:
@@ -594,6 +634,9 @@ class AudioProcessor(QObject):
             except Exception:
                 logger.exception("Could not close an audio stream")
         for route in self.routes:
+            # The count outlives the link, so that it can still be shown after a stop.
+            if route.link is not None:
+                route.dropouts += route.link.gaps
             route.link = None
 
 

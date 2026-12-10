@@ -59,6 +59,57 @@ def start_of_sound(x: np.ndarray) -> int:
     return int(np.flatnonzero(x)[0])
 
 
+# --- gaps ---------------------------------------------------------------------------
+
+
+def flowing_link() -> Link:
+    """A link that has started to hand out audio, with one block waiting."""
+    link = Link(BLOCK, SAMPLE_RATE)
+    for _ in range(2):
+        link.write(np.full(BLOCK, 0.25, dtype=np.float32))
+    link.read(BLOCK)
+    assert link.flowing
+    return link
+
+
+def test_a_link_that_flows_steadily_has_no_gaps():
+    link = Link(BLOCK, SAMPLE_RATE)
+    run(link, sine(300.0, 0.5, seconds=2.0))
+    assert link.gaps == 0
+
+
+def test_a_link_that_runs_dry_counts_one_gap():
+    link = flowing_link()
+
+    link.read(BLOCK)  # takes the last block waiting
+    assert link.gaps == 0
+    link.read(BLOCK)  # nothing left: padded with silence
+    link.read(BLOCK)  # still filling up again, which is the same gap
+
+    assert link.gaps == 1
+
+
+def test_audio_dropped_because_nobody_read_it_counts_as_a_gap():
+    link = flowing_link()
+    for _ in range(4):
+        link.write(np.zeros(BLOCK, dtype=np.float32))
+
+    link.read(BLOCK)
+
+    assert link.gaps == 1
+
+
+def test_audio_dropped_before_anything_was_played_is_not_a_gap():
+    link = Link(BLOCK, SAMPLE_RATE)
+    for _ in range(5):
+        link.write(np.zeros(BLOCK, dtype=np.float32))
+
+    link.read(BLOCK)
+
+    assert link.flowing
+    assert link.gaps == 0
+
+
 def test_link_with_agreeing_clocks_passes_audio_through_unchanged():
     x = sine(440.0, 0.5, seconds=2.0).astype(np.float32)
     link = Link(BLOCK, SAMPLE_RATE)
