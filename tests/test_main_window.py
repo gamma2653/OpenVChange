@@ -963,6 +963,21 @@ def test_devices_that_change_while_running_are_listed_at_stop(window):
     assert window.status_label.text() == 'Status: Stopped (plugged in: "Headset Microphone")'
 
 
+def test_devices_that_change_while_running_are_named_after_an_audio_error(window):
+    window.on_start()
+    FakePyAudio.devices = [*DEFAULT_DEVICES, HEADSET]
+    window.on_devices_changed()
+
+    window.on_audio_error("filter blew up")
+
+    assert not window.audio_processor.running
+    assert "Headset Microphone" in combo_items(window.route.input.device)
+    assert window.status_label.text() == (
+        "Status: Stopped after an audio error: filter blew up. "
+        'Devices changed while audio ran (plugged in: "Headset Microphone")'
+    )
+
+
 def test_streams_are_watched_only_while_running(window):
     assert not window.stream_watch.isActive()
     window.on_start()

@@ -56,12 +56,12 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - **Refresh** finds devices that were plugged in after the app was started. If a device a route used is gone, the status line says so and names the device selected in its place. Once the device is back, it is selected again, unless you picked another device in the meantime or started audio on the one in its place
 - The sample rate is chosen to suit every device in use, including a device set to a rate such as 88.2 or 192 kHz in Windows. If the devices have no rate in common, the status line says which rate each is set to. A device that cannot be opened at all, for example because another program holds it, is named with the reason
 - If a device is unplugged or stops while audio runs, audio stops and the status line names the device. The app then looks for it every 2 seconds and starts again on the same devices as soon as they are all back, for up to a minute. It never starts a route on another device in place of the lost one. Until then the routes stay locked; **Stop** gives up waiting and says which device is not back
-- Devices plugged in or removed while audio is stopped are found without pressing **Refresh**, and the status line names them (Windows only). A change while audio runs is taken in at **Stop**
+- Devices plugged in or removed while audio is stopped are found without pressing **Refresh**, and the status line names them (Windows only). A change while audio runs is taken in at **Stop**, or when audio stops after an error
 
 ### Interface
 
 - Level meters for input and output, on a decibel scale, with a marker for the highest recent peak and a light that shows clipping
-- **Dropouts**, under the meters, counts how many times the audio of the route skipped since **Start**: a device asked for audio that was not ready, or audio came faster than it was taken. If it keeps counting, raise the buffer size under **Advanced Settings**
+- **Dropouts**, under the meters, counts how many times the audio of the route skipped since audio last started (**Start**, or a reconnect after a lost device): a device asked for audio that was not ready, or audio came faster than it was taken. If it keeps counting, raise the buffer size under **Advanced Settings**
 - **Enable Effects** switches the whole chain of a route off and passes its input through untouched
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**, and turn it off there with **Remove**; each route can have one. Windows only
 - The routes, with their names, devices, settings, and shortcuts, are remembered between launches

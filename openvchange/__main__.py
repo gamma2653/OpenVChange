@@ -716,11 +716,17 @@ class MainWindow(QMainWindow):
         return self.audio_processor.running or self.reconnect_timer.isActive()
 
     def on_stop(self):
-        """Stop audio processing, or stop waiting for a lost device to come back.
+        """Stop audio processing, or stop waiting for a lost device to come back."""
+        notes = self.stop_and_look()
+        self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})" if notes else "Status: Stopped")
 
-        Giving up looks for the devices once more, so that each list shows the device the
-        user chose wherever it is back, and says which are not. Otherwise a list could keep
-        another device in place of one that came back since the last attempt.
+    def stop_and_look(self):
+        """Stop as Stop does, and return notes for the status line on what was found on the way.
+
+        Giving up a wait looks for the devices once more, so that each list shows the device
+        the user chose wherever it is back, and says which are not. Otherwise a list could
+        keep another device in place of one that came back since the last attempt. Devices
+        that changed while audio ran (`devices_changed`) are looked for now and named.
         """
         notes = []
         if self.reconnect_timer.isActive():
@@ -731,7 +737,7 @@ class MainWindow(QMainWindow):
         if self.devices_changed:
             self.devices_changed = False
             notes = notes + self.rescan_devices()
-        self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})" if notes else "Status: Stopped")
+        return notes
 
     def stop_audio(self):
         """Stop the streams and any wait for a lost device, and unlock the controls.
@@ -866,9 +872,12 @@ class MainWindow(QMainWindow):
         self.name_routes()
 
     def on_audio_error(self, message):
-        """Stop after the engine has failed, and say why."""
-        self.on_stop()
-        self.status_label.setText(f"Status: Stopped after an audio error: {message}")
+        """Stop after the engine has failed, and say why, and which devices changed while audio ran."""
+        notes = self.stop_and_look()
+        status = f"Status: Stopped after an audio error: {message}"
+        if notes:
+            status += f". Devices changed while audio ran ({'; '.join(notes)})"
+        self.status_label.setText(status)
 
     # --- settings ------------------------------------------------------------------
 
