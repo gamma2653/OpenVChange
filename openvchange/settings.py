@@ -72,8 +72,9 @@ def save(path: str | Path, data: dict) -> None:
 def routes(data: dict) -> list[dict]:
     """The routes in saved settings, checked for their form.
 
-    A route is {"input_device", "input_channel", "output_device", "output_channel",
+    A route is {"name", "input_device", "input_channel", "output_device", "output_channel",
     "shortcut", "preset"}, where the preset holds its settings and is not checked here.
+    The name is text, empty for a route known by its number; files without one give "".
     Settings from before there were routes name one input device, one output device,
     one shortcut, and one preset; they give one route.
 
@@ -82,6 +83,7 @@ def routes(data: dict) -> list[dict]:
     if "routes" not in data:
         return [
             {
+                "name": "",
                 "input_device": data.get("input_device"),
                 "input_channel": None,
                 "output_device": data.get("output_device"),
@@ -99,8 +101,12 @@ def routes(data: dict) -> list[dict]:
             channel = route.get(f"{side}_channel")
             if channel is not None and not is_count(channel):
                 raise SettingsError("the file is damaged")
+        name = route.get("name")
+        if name is not None and not isinstance(name, str):
+            raise SettingsError("the file is damaged")
     return [
         {
+            "name": route.get("name") or "",
             "input_device": route.get("input_device"),
             "input_channel": route.get("input_channel"),
             "output_device": route.get("output_device"),
