@@ -193,7 +193,7 @@ LONGEST_NAME = 60
 LARGEST_FILE = 64 * 1024
 # What Windows does not allow in a file name, and the names it keeps for devices, which it
 # keeps whatever extension follows them. Superscript digits (one, two, three) count as port
-# numbers too; they are written as escapes so that this file stays plain ASCII.
+# numbers too, so they are in the list of digits below.
 FORBIDDEN = '<>:"/\\|?*'
 RESERVED = {
     "CON",
