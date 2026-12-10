@@ -82,6 +82,21 @@ def test_changing_the_filter_keeps_the_selected_device(window):
 
     window.route.show_all_devices_checkbox.setChecked(False)
     assert window.route.output.device.currentText() == "CABLE Input (VB-Audio Virtual Cable)"
+    assert window.status_label.text() == "Status: Stopped"  # nothing changed, so nothing is said
+
+
+def test_hiding_the_other_host_apis_says_which_selected_device_went(window):
+    window.route.show_all_devices_checkbox.setChecked(True)
+    window.route.input.device.setCurrentIndex(0)
+    assert window.route.input.device.currentText() == "Microphone (MME) [MME]"
+
+    window.route.show_all_devices_checkbox.setChecked(False)
+
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+    assert window.status_label.text() == (
+        'Status: Fewer devices are listed now (the input device, "Microphone (MME) [MME]", '
+        'is not listed any more: "Microphone (USB Audio)" is selected in its place)'
+    )
 
 
 def test_the_window_uses_the_instance_the_engine_uses(window):
@@ -119,7 +134,7 @@ def test_refresh_finds_a_device_plugged_in_later(window):
         "Speakers (Realtek)",
         "CABLE Input (VB-Audio Virtual Cable)",
     ]
-    assert window.status_label.text() == "Status: Found 5 devices"
+    assert window.status_label.text() == "Status: Found 2 input and 3 output devices"
 
 
 def test_refresh_keeps_the_selection_even_though_its_index_moved(window):
@@ -157,6 +172,23 @@ def test_refresh_falls_back_to_the_first_device_when_the_selected_one_is_gone(wi
 
     assert combo_items(window.route.output.device) == ["Speakers (Realtek)"]
     assert window.route.output.device.currentText() == "Speakers (Realtek)"
+    # The route now plays somewhere else, so the status line says so.
+    assert window.status_label.text() == (
+        'Status: Found 1 input and 1 output devices (the output device, "CABLE Input (VB-Audio Virtual Cable)", '
+        'is not listed any more: "Speakers (Realtek)" is selected in its place)'
+    )
+
+
+def test_refresh_says_when_no_device_is_left_for_a_route(window):
+    FakePyAudio.devices = [d for d in FakePyAudio.devices if d["maxOutputChannels"] == 0]
+
+    window.route.refresh_devices_button.click()
+
+    assert combo_items(window.route.output.device) == []
+    assert window.status_label.text() == (
+        'Status: Found 1 input and 0 output devices (the output device, "Speakers (Realtek)", '
+        "is not listed any more: no other output device was found)"
+    )
 
 
 def test_devices_cannot_be_changed_or_refreshed_while_running(window):
@@ -260,6 +292,20 @@ def test_reset_restores_every_default(window):
 
     assert window.route.get_preset() == defaults
     assert window.audio_processor.routes[0].effects_enabled
+    assert window.status_label.text() == "Status: Settings reset to defaults"
+
+
+def test_reset_while_running_says_the_stream_settings_wait_for_the_next_start(window):
+    window.route.buffer_size_combo.setCurrentIndex(1)
+    window.on_start()
+
+    window.on_reset_defaults()
+
+    assert window.route.buffer_size_combo.currentData() == 1024
+    assert window.audio_processor.routes[0].chunk_size == 256
+    assert window.status_label.text() == (
+        "Status: Settings reset to defaults (buffer size and pitch voices take effect at the next start)"
+    )
 
 
 # --- presets -------------------------------------------------------------------
@@ -478,11 +524,25 @@ def test_start_uses_the_selected_devices(window):
     window.on_stop()
 
 
-def test_start_without_devices_asks_for_them(qapp):
+def test_start_without_devices_says_none_were_found(qapp):
     FakePyAudio.devices = []
     w = MainWindow()
     w.on_start()
-    assert w.status_label.text() == "Status: Please select both devices for route 1"
+    assert w.status_label.text() == (
+        "Status: No input or output device was found. Connect one and press Refresh, or tick Show all devices"
+    )
+    assert not w.audio_processor.running
+    w.close()
+
+
+def test_start_without_an_output_says_which_kind_is_missing(qapp):
+    FakePyAudio.devices = [device("Mic", WASAPI, inputs=1, outputs=0)]
+    w = MainWindow()
+    w.route.show_all_devices_checkbox.setChecked(True)
+
+    w.on_start()
+
+    assert w.status_label.text() == "Status: No output device was found. Connect one and press Refresh"
     assert not w.audio_processor.running
     w.close()
 
@@ -554,6 +614,7 @@ def test_streams_are_watched_only_while_running(window):
 
 
 def test_meters_follow_the_engine(window):
+    window.on_start()
     window.audio_processor.levels_changed.emit(
         Levels(input_db=-12.4, output_db=-3.0, input_clipped=False, output_clipped=True, seconds=0.03)
     )
@@ -581,6 +642,21 @@ def test_meters_show_silence_when_nothing_is_running(window):
         assert not meter.clipped
     assert window.route.input_level_label.text() == "< -60 dB"
     assert window.route.output_level_label.text() == "< -60 dB"
+
+
+def test_levels_that_arrive_after_stop_are_not_shown(window):
+    # The audio threads queue their levels, so some reach the window after Stop.
+    window.on_start()
+    window.on_stop()
+
+    window.audio_processor.levels_changed.emit(
+        Levels(input_db=-5.0, output_db=-1.0, input_clipped=True, output_clipped=True, seconds=0.03)
+    )
+
+    for meter in (window.route.input_meter, window.route.output_meter):
+        assert meter.level_db == meter.FLOOR_DB
+        assert not meter.clipped
+    assert window.route.input_level_label.text() == "< -60 dB"
 
 
 def test_meters_are_driven_by_real_audio(window):

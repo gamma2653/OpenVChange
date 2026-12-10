@@ -169,7 +169,7 @@ def test_refresh_from_any_route_keeps_the_devices_of_every_route(window, fake_py
 
     assert wiring(window) == [("Microphone", "Speakers"), ("Line In", "Cable")]
     assert window.routes[1].output.device.currentData() == CABLE + 1
-    assert window.status_label.text() == "Status: Found 7 devices"
+    assert window.status_label.text() == "Status: Found 3 input and 4 output devices"
 
 
 # --- effects and settings per route -------------------------------------------------
@@ -295,6 +295,7 @@ def test_the_preset_list_follows_the_route_shown(window):
 
 def test_meters_go_to_the_route_the_levels_belong_to(window):
     window.add_route_button.click()
+    window.on_start()
     quiet = Levels(input_db=-30.0, output_db=-30.0, input_clipped=False, output_clipped=False, seconds=0.03, route=0)
     loud = Levels(input_db=-3.0, output_db=-3.0, input_clipped=False, output_clipped=False, seconds=0.03, route=1)
 
@@ -361,7 +362,17 @@ def test_routes_are_locked_while_running_but_their_effects_can_be_changed(window
     assert all(close_button(window, i).isEnabled() for i in range(2))
 
 
-def test_start_names_the_route_that_lacks_a_device(qapp, fake_pyaudio):
+def test_start_names_the_route_that_lacks_a_device(window):
+    window.add_route_button.click()
+    window.routes[1].output.device.setCurrentIndex(-1)
+
+    window.on_start()
+
+    assert window.status_label.text() == "Status: Please select both devices for route 2"
+    assert not window.audio_processor.running
+
+
+def test_start_says_when_no_device_of_a_kind_was_found(qapp, fake_pyaudio):
     w = MainWindow()
     w.add_route_button.click()
     fake_pyaudio.devices = [device("Microphone", WASAPI, inputs=1, outputs=0)]
@@ -369,7 +380,9 @@ def test_start_names_the_route_that_lacks_a_device(qapp, fake_pyaudio):
 
     w.on_start()
 
-    assert w.status_label.text() == "Status: Please select both devices for route 1"
+    assert w.status_label.text() == (
+        "Status: No output device was found. Connect one and press Refresh, or tick Show all devices"
+    )
     assert not w.audio_processor.running
     w.close()
 

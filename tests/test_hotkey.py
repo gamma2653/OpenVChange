@@ -295,6 +295,35 @@ def test_clearing_the_field_removes_the_shortcut(window):
     assert window.status_label.text() == "Status: Shortcut removed"
 
 
+def test_remove_takes_the_shortcut_away(window):
+    assert not window.route.remove_shortcut_button.isEnabled()
+    enter(window, "Ctrl+Shift+F9")
+    assert window.route.remove_shortcut_button.isEnabled()
+
+    window.route.remove_shortcut_button.click()
+
+    assert window.route.hotkey.backend.registered == {}
+    assert window.route.hotkey.sequence.isEmpty()
+    assert window.route.hotkey_edit.keySequence().isEmpty()
+    assert window.status_label.text() == "Status: Shortcut removed"
+    assert not window.route.remove_shortcut_button.isEnabled()
+
+
+def test_a_removed_shortcut_is_not_remembered(qapp, settings_path):
+    w = MainWindow()
+    enter(w, "Ctrl+Shift+F9")
+    w.route.remove_shortcut_button.click()
+    w.close()
+
+    assert json.loads(settings_path.read_text())["effects_shortcut"] == ""
+
+
+def test_the_field_has_no_clear_button_of_its_own(window):
+    # Qt's clear button empties the field without emitting editingFinished, so the
+    # shortcut stayed registered, and came back at the next launch. Remove replaces it.
+    assert not window.route.hotkey_edit.isClearButtonEnabled()
+
+
 def test_leaving_the_field_unchanged_does_nothing(window):
     enter(window, "Ctrl+Shift+F9")
     window.status_label.setText("Status: Running")
@@ -342,6 +371,7 @@ def test_the_field_is_disabled_where_shortcuts_are_not_supported(qapp, monkeypat
     monkeypatch.setattr(hotkey, "default_backend", lambda: None)
     w = MainWindow()
     assert not w.route.hotkey_edit.isEnabled()
+    assert not w.route.remove_shortcut_button.isEnabled()
     w.close()
 
 

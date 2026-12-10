@@ -181,7 +181,7 @@ class MainWindow(QMainWindow):
         panel = RoutePanel(self.audio_processor, route)
         panel.status.connect(self.status_label.setText)
         panel.controls_changed.connect(self.on_controls_changed)
-        panel.show_all_toggled.connect(self.set_show_all_devices)
+        panel.show_all_toggled.connect(self.on_show_all_toggled)
         panel.refresh_requested.connect(self.on_refresh_devices)
         panel.shortcut_owner = self.shortcut_owner_for(panel)
         panel.populate_devices(self.devices(), self.show_all_devices)
@@ -290,23 +290,43 @@ class MainWindow(QMainWindow):
         return self.audio_processor.list_devices(all_host_apis=self.show_all_devices)
 
     def populate_devices(self):
-        """Fill the device lists of every route, keeping each selection where it still exists."""
+        """Fill the device lists of every route, keeping each selection where it still exists.
+
+        Where a selected device is not listed any more, its list selects the first device
+        in its place. Returns a note for each of those, for the status line.
+        """
         devices = self.devices()
-        for panel in self.routes:
-            panel.populate_devices(devices, self.show_all_devices)
+        several = len(self.routes) > 1
+        notes = []
+        for index, panel in enumerate(self.routes):
+            of_route = f" of {self.route_label(index)}" if several else ""
+            for side, gone, now in panel.populate_devices(devices, self.show_all_devices):
+                instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
+                notes.append(f'the {side} device{of_route}, "{gone}", is not listed any more: {instead}')
+        return notes
 
     def set_show_all_devices(self, checked):
-        """The device filter is one setting for every route."""
+        """The device filter is one setting for every route. Returns notes as populate_devices does."""
         self.show_all_devices = checked
-        self.populate_devices()
+        return self.populate_devices()
+
+    def on_show_all_toggled(self, checked):
+        """Change the device filter, and say so if a selected device is no longer listed."""
+        lost = self.set_show_all_devices(checked)
+        if lost:
+            self.status_label.setText(f"Status: Fewer devices are listed now ({'; '.join(lost)})")
 
     def on_refresh_devices(self):
         """Look for devices that were plugged in or removed since the lists were built."""
         self.audio_processor.refresh_devices()
-        self.populate_devices()
+        lost = self.populate_devices()
         devices = self.devices()
-        found = sum(d.is_input for d in devices) + sum(d.is_output for d in devices)
-        self.status_label.setText(f"Status: Found {found} devices")
+        inputs = sum(d.is_input for d in devices)
+        outputs = sum(d.is_output for d in devices)
+        status = f"Status: Found {inputs} input and {outputs} output devices"
+        if lost:
+            status += f" ({'; '.join(lost)})"
+        self.status_label.setText(status)
 
     # --- presets -------------------------------------------------------------------
 
@@ -315,8 +335,8 @@ class MainWindow(QMainWindow):
             self.show_matching_builtin_preset()
 
     def on_reset_defaults(self):
-        """Reset all filter settings of the route shown to their default values."""
-        self.route.apply_preset({**NEUTRAL, **SESSION_DEFAULTS})
+        """Reset all settings of the route shown to their default values, and say so."""
+        self.apply_to_route({**NEUTRAL, **SESSION_DEFAULTS}, "Status: Settings reset to defaults")
 
     def on_preset_chosen(self, index):
         """Apply the preset picked from the list to the route shown: a built-in one, or one of the user's."""
@@ -537,15 +557,32 @@ class MainWindow(QMainWindow):
     # --- running -------------------------------------------------------------------
 
     def update_level_meters(self, levels):
-        """Pass new levels from the engine to the route they belong to."""
-        if levels.route < len(self.routes):
+        """Pass new levels from the engine to the route they belong to.
+
+        Levels come from the audio threads through the event queue, so some arrive after
+        Stop has shown silence. They are dropped: nothing would ever let the meters fall.
+        """
+        if self.audio_processor.running and levels.route < len(self.routes):
             self.routes[levels.route].update_levels(levels)
+
+    def missing_device(self, index):
+        """Why a route cannot start for want of a device.
+
+        A device list that has devices always has one selected, so the usual reason is
+        that none was found.
+        """
+        panel = self.routes[index]
+        absent = [side for side, picker in (("input", panel.input), ("output", panel.output)) if picker.device.count() == 0]
+        if not absent:
+            return f"Please select both devices for {self.route_label(index)}"
+        hint = "press Refresh" if self.show_all_devices else "press Refresh, or tick Show all devices"
+        return f"No {' or '.join(absent)} device was found. Connect one and {hint}"
 
     def on_start(self):
         """Start audio processing."""
         for index, panel in enumerate(self.routes):
             if not panel.apply_devices():
-                self.status_label.setText(f"Status: Please select both devices for {self.route_label(index)}")
+                self.status_label.setText(f"Status: {self.missing_device(index)}")
                 return
             panel.apply_stream_settings()
         try:

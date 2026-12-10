@@ -53,7 +53,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 
 - Any input and output device on the system can be used
 - Only WASAPI devices are listed by default, since that is the low-latency interface on Windows. **Show all devices** lists the others too
-- **Refresh** finds devices that were plugged in after the app was started
+- **Refresh** finds devices that were plugged in after the app was started. If a device a route used is gone, the status line says so and names the device selected in its place
 - The sample rate is chosen to suit every device in use, including a device set to a rate such as 88.2 or 192 kHz in Windows. If the devices have no rate in common, the status line says which rate each is set to. A device that cannot be opened at all, for example because another program holds it, is named with the reason
 - If a device is unplugged or stops while audio runs, audio stops and the status line names the device. Press **Refresh**, then **Start**
 
@@ -61,7 +61,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 
 - Level meters for input and output, on a decibel scale, with a marker for the highest recent peak and a light that shows clipping
 - **Enable Effects** switches the whole chain of a route off and passes its input through untouched
-- A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**; each route can have one. Windows only
+- A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**, and turn it off there with **Remove**; each route can have one. Windows only
 - The routes, with their names, devices, settings, and shortcuts, are remembered between launches
 - Problems are shown in the status line: a device that could not be opened or that stopped while running, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
 
@@ -114,7 +114,7 @@ openvchange
 1. **Set up the routes.** On the tab of a route, choose its input and its output. Press **Refresh** if a device is missing. **Add Route** adds another tab; the cross on a tab removes its route.
 2. **Choose a preset,** or set the effects by hand. With several routes, open the tab of the one to change first. The **Main** tab has the tone and pitch controls, the **Dynamics** tab has the expander, compressor, and de-esser.
 3. **Start.** Watch the meters. If the red light on the input meter comes on, turn the microphone down. If the one on the output meter comes on, turn the gain down.
-4. **Stop** ends processing. **Reset to Defaults** returns every setting to neutral.
+4. **Stop** ends processing. **Reset to Defaults** returns every setting of the route shown to neutral.
 
 Settings can be changed while audio is running, with two exceptions. The buffer size and the number of pitch voices, both under **Advanced Settings**, take effect at the next start. Both belong to a route; a device that two routes use with different buffer sizes is opened with the larger one.
 
