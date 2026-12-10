@@ -700,6 +700,18 @@ def test_stop_while_waiting_puts_each_list_back_on_a_device_that_is_back(window)
     assert window.status_label.text() == "Status: Stopped"
 
 
+def test_stop_after_a_failed_start_says_why(window):
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.open_error = OSError(-9985, "Device unavailable")
+    window.try_reconnect()
+    assert not window.audio_processor.running
+
+    window.on_stop()
+
+    assert window.status_label.text() == "Status: Stopped (it could not be started: Device unavailable)"
+
+
 def test_stop_before_the_first_attempt_says_what_is_missing(window):
     window.route.output.device.setCurrentIndex(1)
     window.on_start()

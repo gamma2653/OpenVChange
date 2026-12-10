@@ -84,7 +84,7 @@ class MainWindow(QMainWindow):
         self.reconnect_timer.timeout.connect(self.try_reconnect)
         self.reconnect_attempts = 0
         self.reconnect_wanted = []  # per route, the device, channel and name on each side
-        self.reconnect_notes = []  # what kept the last attempt from starting
+        self.reconnect_notes = []  # why the last attempt could not start, every device being back
         self.lost_devices = ""
 
         # Windows says when devices are plugged in or removed. While audio runs the lists
@@ -757,7 +757,8 @@ class MainWindow(QMainWindow):
                 self.show_running(f"Status: Running again after {self.lost_devices} stopped responding")
                 return
 
-        self.reconnect_notes = notes
+        # Stop names a missing device by looking again; only a failed start is kept for it.
+        self.reconnect_notes = [] if missing else notes
         if self.reconnect_attempts >= RECONNECT_ATTEMPTS:
             seconds = RECONNECT_ATTEMPTS * RECONNECT_MS // 1000
             lost = self.lost_devices
