@@ -390,7 +390,9 @@ class MainWindow(QMainWindow):
         A selected device that is not listed any more is replaced by the first one, as
         populate_devices does, and remembered in `stand_ins`. A remembered device that is
         listed again is selected again, as long as its list still shows what replaced it: a
-        device the user picked since counts instead. Only while no stream is open.
+        device the user picked since counts instead. One that is back without the channel
+        that was picked is selected with All, and the note says so. Only while no stream is
+        open.
         """
         shown = {
             picker: (picker.identity(), picker.channel.currentData(), picker.device.currentText())
@@ -408,10 +410,12 @@ class MainWindow(QMainWindow):
                 if identity is not None and picker.identity() != identity:
                     self.stand_ins[picker] = (identity, channel, name, picker.identity())
                 continue
-            picker.restore(chosen[0], chosen[1])
-            if picker.identity() == chosen[0]:
-                of_route = f" of {self.route_label(index)}" if several else ""
+            of_route = f" of {self.route_label(index)}" if several else ""
+            if picker.restore(chosen[0], chosen[1]):
                 notes.append(f'the {side} device{of_route}, "{chosen[2]}", is back and selected again')
+            elif picker.identity() == chosen[0]:
+                # Back, but without the channel that was picked: the list shows All.
+                notes.append(f'the {side} device{of_route}, "{chosen[2]}", is back without channel {chosen[1] + 1}')
             else:
                 # Still away. What stands in for it may have changed too.
                 self.stand_ins[picker] = (*chosen[:3], picker.identity())

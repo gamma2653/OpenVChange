@@ -925,6 +925,25 @@ def test_a_device_removed_and_plugged_in_again_while_stopped_is_selected_again(w
     )
 
 
+def test_a_removed_device_back_without_the_channel_it_used_is_named_as_such(window):
+    output = window.route.output
+    output.device.setCurrentIndex(1)
+    output.channel.setCurrentIndex(output.channel.findData(1))  # Ch 2
+    FakePyAudio.devices = without(CABLE)
+    window.on_devices_changed()
+
+    FakePyAudio.devices = [
+        device(CABLE, WASAPI, inputs=0, outputs=1) if d["name"] == CABLE else d for d in DEFAULT_DEVICES
+    ]
+    window.on_devices_changed()
+
+    assert output.device.currentText() == CABLE
+    assert output.channel.currentData() is None
+    assert window.status_label.text() == (
+        f'Status: Devices changed (plugged in: "{CABLE}"; the output device, "{CABLE}", is back without channel 2)'
+    )
+
+
 def test_a_device_chosen_since_is_kept_when_the_removed_one_is_back(window):
     window.route.output.device.setCurrentIndex(1)
     FakePyAudio.devices = [*without(CABLE), EARPHONE]
