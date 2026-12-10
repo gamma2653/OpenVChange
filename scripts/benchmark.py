@@ -88,12 +88,27 @@ def measure(configure, buffer: int, sample_rate: int, repeat: int) -> list[float
     return times
 
 
-def main() -> None:
+def positive(text: str) -> int:
+    """An option that is a whole number above zero. Zero or less has nothing to time."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a whole number") from None
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"{value} is not above zero")
+    return value
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--buffer", type=int, default=1024, help="samples per buffer (default 1024)")
-    parser.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
-    parser.add_argument("--repeat", type=int, default=100, help="buffers to time per scenario (default 100)")
-    args = parser.parse_args()
+    parser.add_argument("--buffer", type=positive, default=1024, help="samples per buffer (default 1024)")
+    parser.add_argument("--rate", type=positive, default=48000, help="sample rate in Hz (default 48000)")
+    parser.add_argument("--repeat", type=positive, default=100, help="buffers to time per scenario (default 100)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
 
     budget = args.buffer / args.rate * 1000
     print(f"{args.buffer} samples at {args.rate} Hz: budget {budget:.2f} ms per buffer\n")

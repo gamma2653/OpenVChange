@@ -6,12 +6,16 @@ import struct
 from pathlib import Path
 
 import pytest
-import tomllib
 from PySide6.QtGui import QIcon, QImage
 
 import openvchange
 from openvchange import resources
 from openvchange.__main__ import MainWindow, application_icon
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10: see the note in openvchange.spec
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -116,6 +120,17 @@ def test_the_executable_gets_the_icon_and_the_assets(spec_text):
 def test_the_executable_gets_its_version_from_the_project(spec_text):
     assert "version=VERSION_INFO" in spec_text
     assert re.search(r'tomllib\.load\(f\)\["tool"\]\["poetry"\]\["version"\]', spec_text)
+
+
+def test_the_spec_and_the_tests_read_toml_on_python_3_10(spec_text):
+    # tomllib is new in Python 3.11, and the project supports 3.10. There the spec and these
+    # tests use tomli, which the dev tools install on 3.10 only (pytest needs it).
+    assert "import tomli as tomllib" in spec_text
+    lock = tomllib.loads((ROOT / "poetry.lock").read_text(encoding="utf-8"))
+    tomli = [package for package in lock["package"] if package["name"] == "tomli"]
+    assert tomli, "poetry.lock no longer installs tomli, so Python 3.10 cannot read pyproject.toml"
+    assert "dev" in tomli[0]["groups"]
+    assert "3.10" in tomli[0].get("markers", "3.10")
 
 
 @pytest.mark.parametrize(

@@ -153,19 +153,19 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 ## Audio Processing Pipeline
 
 Signal flow of a route (in order):
-1. Input capture ΓåÆ int16 to float32 normalization
+1. Input capture → int16 to float32 normalization
 2. Expander/Gate (peak detector, gain smoothed in dB)
 3. High-Pass Filter (Butterworth, 20-500 Hz)
 4. Low-Pass Filter (Butterworth, 1000-20000 Hz)
-5. Bass Shelf Filter (250 Hz, slider ┬▒128 dB)
-6. Treble Shelf Filter (4000 Hz, slider ┬▒128 dB)
+5. Bass Shelf Filter (250 Hz, slider ±128 dB)
+6. Treble Shelf Filter (4000 Hz, slider ±128 dB)
 7. De-esser (split-band, 5-8 kHz)
 8. Compressor (follower in the dB domain)
-9. Pitch Shift (delay line with Hann-crossfaded voices, ┬▒12 semitones)
-10. Formant Shift (spectral envelope warping, ┬▒12 semitones)
+9. Pitch Shift (delay line with Hann-crossfaded voices, ±12 semitones)
+10. Formant Shift (spectral envelope warping, ±12 semitones)
 11. Delay (0-10 s)
-12. Gain (slider ┬▒100 dB, smoothed)
-13. Soft clipping (tanh) ΓåÆ float32 to int16 output
+12. Gain (slider ±100 dB, smoothed)
+13. Soft clipping (tanh) → float32 to int16 output
 
 With more than one stream, step 13 ends at the link of the route instead, and each output stream then sums the routes that end there, limits the sum if there is more than one, and converts to int16.
 
