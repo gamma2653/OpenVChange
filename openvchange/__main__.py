@@ -128,7 +128,7 @@ class MainWindow(QMainWindow):
         preset_layout.addWidget(QLabel("Preset:"))
         self.preset_combo = PresetList()
         self.preset_combo.addItems(list(BUILT_IN))
-        self.preset_combo.setPlaceholderText("Custom")
+        self.preset_combo.setPlaceholderText(presets.CUSTOM)
         self.preset_combo.setToolTip(
             "Presets that come with OpenVChange, then your own below the line. Shows Custom once you change a setting."
         )

@@ -174,6 +174,7 @@ def test_names_a_preset_can_have(text, name):
         ("com²", 'Windows does not allow "com²" as a file name'),
         ("LPT³.txt", 'Windows does not allow "LPT³.txt" as a file name'),
         ("neutral", '"neutral" is the name of a built-in preset'),
+        ("custom", '"custom" is what the list shows when no preset is in use'),
     ],
 )
 def test_names_a_preset_cannot_have(text, problem):
@@ -259,11 +260,24 @@ def test_rename_never_replaces_another_preset(tmp_path):
     assert presets.load(tmp_path / "Other.json") == {"gain": 1}
 
 
+def test_a_file_that_cannot_be_renamed_is_reported(tmp_path):
+    with pytest.raises(PresetError, match="the file could not be renamed"):
+        presets.rename(tmp_path / "Gone.json", "Robot")
+    assert files(tmp_path) == []
+
+
 def test_remove(tmp_path):
     path = write(tmp_path, "Mine.json", MINE)
     presets.remove(path)
     presets.remove(path)  # already gone is not an error
     assert files(tmp_path) == []
+
+
+def test_a_file_that_cannot_be_removed_is_reported(tmp_path):
+    (tmp_path / "Mine.json").mkdir()
+    with pytest.raises(PresetError, match="the file could not be removed"):
+        presets.remove(tmp_path / "Mine.json")
+    assert files(tmp_path) == ["Mine.json"]
 
 
 # --- the window ----------------------------------------------------------------
@@ -607,6 +621,26 @@ def test_remove_your_preset_after_asking(window, folder, monkeypatch):
     assert window.preset_combo.currentIndex() == -1
     assert window.status_label.text() == "Status: Preset removed: Mine"
     assert not window.manage_preset_button.isEnabled()
+
+
+def test_a_preset_that_cannot_be_removed_stays_listed(window, folder, monkeypatch):
+    choose(window, "Mine")
+    reply(monkeypatch, yes=True)
+
+    def refuse(path, missing_ok=False):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(type(folder), "unlink", refuse)
+
+    window.on_remove_preset()
+
+    assert window.status_label.text() == (
+        "Status: Could not remove preset: the file could not be removed (permission denied)"
+    )
+    monkeypatch.undo()
+    assert files(folder) == ["Mine.json", "Other.json"]
+    assert names(window) == [*BUILT_IN, "", "Mine", "Other"]
+    assert window.preset_combo.currentText() == "Mine"
 
 
 def test_rename_and_remove_are_only_for_your_presets(window):

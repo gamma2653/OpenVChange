@@ -202,6 +202,9 @@ RESERVED = {
     "NUL",
     *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789¹²³"),
 }
+# What the list shows while no preset is in use. A preset of that name could not be told
+# apart from it.
+CUSTOM = "Custom"
 
 
 @dataclass(frozen=True)
@@ -217,7 +220,7 @@ def library_name(text: str) -> str:
     """The name a preset of the library gets for `text`, without leading or trailing spaces.
 
     Raises PresetError if it cannot be the name of a file on Windows, or is the name of a
-    built-in preset, which the list could then not tell apart from it.
+    built-in preset or Custom, which the list could then not tell apart from it.
     """
     name = text.strip()
     if not name:
@@ -234,6 +237,8 @@ def library_name(text: str) -> str:
         raise PresetError(f'Windows does not allow "{name}" as a file name')
     if name.casefold() in {builtin.casefold() for builtin in BUILT_IN}:
         raise PresetError(f'"{name}" is the name of a built-in preset')
+    if name.casefold() == CUSTOM.casefold():
+        raise PresetError(f'"{name}" is what the list shows when no preset is in use')
     return name
 
 
