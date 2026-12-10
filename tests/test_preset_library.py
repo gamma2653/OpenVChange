@@ -576,7 +576,7 @@ def test_rename_your_preset(window, folder, monkeypatch):
     assert files(folder) == ["Other.json", "Robot.json"]
     assert names(window) == [*BUILT_IN, "", "Other", "Robot"]
     assert window.preset_combo.currentText() == "Robot"
-    assert window.status_label.text() == "Status: Preset Mine renamed to Robot"
+    assert window.status_label.text() == 'Status: Preset "Mine" renamed to "Robot"'
 
 
 def test_rename_never_replaces_another_of_your_presets(window, folder, monkeypatch):

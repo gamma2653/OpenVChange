@@ -484,7 +484,7 @@ class MainWindow(QMainWindow):
         if self.last_library_name == entry.name:
             self.last_library_name = name
         self.refresh_library(select=name)
-        self.status_label.setText(f"Status: Preset {entry.name} renamed to {name}")
+        self.status_label.setText(f'Status: Preset "{entry.name}" renamed to "{name}"')
 
     def on_remove_preset(self):
         """Delete the user's preset shown, once the user has said so."""
