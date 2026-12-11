@@ -220,8 +220,10 @@ def start_and_wait(
     before = window_titles()
     if title in before:
         return (
-            f'A window titled "{title}" is already open, so the check could not tell it from'
-            " the one it starts. Close it first.",
+            (
+                f'A window titled "{title}" is already open, so the check could not tell it from'
+                " the one it starts. Close it first."
+            ),
             None,
         )
 
