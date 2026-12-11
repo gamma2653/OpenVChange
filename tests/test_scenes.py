@@ -523,6 +523,53 @@ def test_loading_while_audio_runs_asks_to_stop_then_runs_the_scene(window, monke
     assert window.status_label.text() == "Status: Scene loaded: Stream. Running again"
 
 
+def test_a_setting_a_scene_file_leaves_out_takes_its_default(window, folder):
+    write(folder, "Hand.json", {"version": 1, "routes": [{"preset": {"gain": 4}}, {}]})
+    window.route.pitch_slider.setValue(-40)
+    window.route.pitch_voices_spin.setValue(6)
+    window.route.effects_checkbox.setChecked(False)
+    window.route.buffer_size_combo.setCurrentIndex(4)  # 2048
+
+    window.load_scene("Hand")
+
+    assert [panel.gain_slider.value() for panel in window.routes] == [4, 0]
+    for panel in window.routes:
+        assert panel.pitch_slider.value() == 0
+        assert panel.pitch_voices_spin.value() == 4
+        assert panel.effects_checkbox.isChecked()
+        assert panel.buffer_size_combo.currentData() == 2048  # not part of a scene
+
+
+def test_loading_while_a_lost_device_is_waited_for_runs_the_scene(window, monkeypatch):
+    save_scene(window, monkeypatch, "Stream")
+    window.on_start()
+    window.audio_processor.streams[0].started = False  # as PortAudio leaves a stream whose device was unplugged
+    window.watch_streams()
+    assert window.reconnect_timer.isActive()
+    reply(monkeypatch, yes=True)
+
+    window.load_scene("Stream")
+
+    assert not window.reconnect_timer.isActive()
+    assert window.audio_processor.running
+    assert window.status_label.text() == "Status: Scene loaded: Stream. Running again"
+
+
+def test_a_scene_that_chooses_no_device_is_not_started_again(window, monkeypatch, folder):
+    write(folder, "Bare.json", {"version": 1, "routes": [{"name": "Mic", "input_device": MIC}]})
+    window.on_start()
+    reply(monkeypatch, yes=True)
+
+    window.load_scene("Bare")
+
+    assert not window.audio_processor.running
+    assert window.start_button.isEnabled()
+    assert window.status_label.text() == (
+        "Status: Scene loaded: Bare. Audio was not started again: the scene chooses no output device "
+        'for route "Mic". Press Start once the devices are right'
+    )
+
+
 def test_a_scene_with_a_device_missing_is_not_started(window, monkeypatch, fake_pyaudio):
     window.route.input.device.setCurrentIndex(1)  # Line In
     save_scene(window, monkeypatch, "Stream")

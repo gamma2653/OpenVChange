@@ -59,9 +59,10 @@ A **scene** is a whole setup kept under a name: every route, with its name, its 
 - **Scenes > Load Scene** lists your scenes; choosing one replaces every route with those of the scene, adding or removing tabs as needed. A scene is only loaded when you choose it, never when the app starts
 - **Scenes > Rename Scene** and **Scenes > Delete Scene** rename a scene or delete its file. Deleting a scene leaves the routes as they are
 - Devices are found again by their name (and audio system, such as WASAPI), as after a restart. If one is not plugged in, the scene still loads, the status line names the device and the route, and which device is selected in its place, and the device is selected again once it is back. A device without the channel the scene uses is selected with **All**, and the status line says so
-- Loading a scene while audio runs asks first. Audio then stops, the scene is loaded, and audio starts again on its routes, unless one of its devices is missing: then it stays stopped until you press **Start**
+- Loading a scene while audio runs asks first. Audio then stops, the scene is loaded, and audio starts again on its routes, unless one of its devices is missing or it names no device for a route: then it stays stopped until you press **Start**
 - The buffer size is not part of a scene, since it suits the computer rather than the setup: loading a scene leaves it as it is. Neither are the keyboard shortcuts
 - **Show all devices** is saved with a scene and set again when it is loaded, since its devices were chosen with it
+- A setting missing from a scene file (one written by hand, or saved before that setting existed) is set to its default when the scene is loaded, so a scene always loads the same way
 - A scene that cannot be used (damaged, or saved by a newer version of OpenVChange) is not loaded, nothing changes, and the status line says why, naming the route and the setting at fault
 - Scenes are files in the `Scenes` folder beside the settings (see [Where settings are kept](#where-settings-are-kept)), one `.json` file each, named after the scene. A scene name follows the same rules as a preset name, without the built-in names
 

@@ -840,7 +840,8 @@ class MainWindow(QMainWindow):
         The file is checked in full first: a scene that cannot be used changes nothing. While
         audio runs (or a lost device is waited for), the user is asked first; audio then
         stops as Stop stops it, and starts again on the scene's routes, unless a device of
-        the scene is missing: the voice must not go somewhere the user did not choose.
+        the scene is missing or a route of it names no device: the voice must not go
+        somewhere the user did not choose.
         """
         try:
             path = scenes.scene_file(self.scenes_path, name)
@@ -874,6 +875,19 @@ class MainWindow(QMainWindow):
         if missing:
             self.status_label.setText(f"{status}. Audio was not started again: press Start once the devices are right")
             return
+        # A route that names no device keeps what its list shows, which nobody chose for it.
+        unchosen = [
+            f"no {side} device for {self.route_label(index)}"
+            for index, route in enumerate(scene.routes)
+            for side in ("input", "output")
+            if getattr(route, f"{side}_device") is None
+        ]
+        if unchosen:
+            self.status_label.setText(
+                f"{status}. Audio was not started again: the scene chooses {' and '.join(unchosen)}. "
+                "Press Start once the devices are right"
+            )
+            return
         for index, panel in enumerate(self.routes):
             if not panel.apply_devices():
                 self.status_label.setText(f"{status}. Audio was not started again: {self.missing_device(index)}")
@@ -899,9 +913,12 @@ class MainWindow(QMainWindow):
             self.remove_route(len(self.routes) - 1)
         while len(self.routes) < len(scene.routes):
             self.add_route()
+        # A setting the file leaves out (one written by hand, or saved before the setting
+        # existed) takes its default, so a scene loads the same whatever the routes were.
+        defaults = {k: v for k, v in {**NEUTRAL, **SESSION_DEFAULTS}.items() if k not in scenes.LEFT_OUT}
         for panel, route in zip(self.routes, scene.routes):
             panel.route_name = clean_route_name(route.name)
-            panel.apply_preset(route.preset)  # checked by scenes.read()
+            panel.apply_preset({**defaults, **route.preset})  # checked by scenes.read()
             panel.mute_checkbox.setChecked(route.muted)
         self.name_routes()
 
