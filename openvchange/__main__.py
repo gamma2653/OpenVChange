@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openvchange import __version__, instance, logs, presets, resources, settings
+from openvchange import __version__, instance, logs, presets, resources, scenes, settings
 from openvchange.audio import AudioProcessor, AudioStartError, DeviceScanError, describe
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.devicewatch import DeviceWatcher
@@ -127,6 +127,11 @@ class MainWindow(QMainWindow):
         self.last_library_name = ""
         # Where the preset file dialogs open: the folder used last.
         self.preset_folder = ""
+        # Scenes: whole setups, one file each, loaded only when the user picks one.
+        self.scenes_path = Path(self.settings_path).parent / scenes.SCENES_FOLDER
+        self.scene_entries = []
+        self.reported_scene_skipped = []
+        self.last_scene_name = ""
 
         self.init_ui()
         self.log_devices()
@@ -144,6 +149,16 @@ class MainWindow(QMainWindow):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         layout = QVBoxLayout(central_widget)
+
+        # Scenes: every route at once, saved and loaded by name (see scenes.py). The three
+        # lists of scenes are filled each time the menu opens (refresh_scene_menus).
+        self.scenes_menu = self.menuBar().addMenu("&Scenes")
+        self.scenes_menu.addAction("&Save Scene...").triggered.connect(self.on_save_scene)
+        self.scenes_menu.addSeparator()
+        self.load_scene_menu = self.scenes_menu.addMenu("&Load Scene")
+        self.rename_scene_menu = self.scenes_menu.addMenu("&Rename Scene")
+        self.delete_scene_menu = self.scenes_menu.addMenu("&Delete Scene")
+        self.scenes_menu.aboutToShow.connect(self.refresh_scene_menus)
 
         # A tab per route, each with tabs of its own
         self.tabs = QTabWidget()
@@ -751,6 +766,216 @@ class MainWindow(QMainWindow):
         except presets.PresetError as e:
             self.status_label.setText(f"Status: Could not load preset: {e}")
 
+    # --- scenes --------------------------------------------------------------------
+
+    def refresh_scene_menus(self):
+        """List the scenes of the folder under Load, Rename and Delete. Returns a note for each file left out.
+
+        A file left out is named in the status line, once while the same files are left out.
+        """
+        self.scene_entries, skipped = scenes.listing(self.scenes_path)
+        for menu, act in (
+            (self.load_scene_menu, self.load_scene),
+            (self.rename_scene_menu, self.on_rename_scene),
+            (self.delete_scene_menu, self.on_delete_scene),
+        ):
+            menu.clear()
+            for entry in self.scene_entries:
+                # A single & would mark a keyboard shortcut, not show itself.
+                action = menu.addAction(entry.name.replace("&", "&&"))
+                action.setData(entry.name)
+                action.triggered.connect(lambda _checked=False, name=entry.name, act=act: act(name))
+            menu.menuAction().setEnabled(bool(self.scene_entries))
+        if skipped and skipped != self.reported_scene_skipped:
+            self.status_label.setText(f"Status: Left out of the scenes: {'; '.join(skipped)}")
+        self.reported_scene_skipped = skipped
+        return skipped
+
+    def current_scene(self):
+        """Every route as it is now, as a scene: the chosen devices, as save_settings() keeps them."""
+        routes = []
+        for index, panel in enumerate(self.routes):
+            chosen = self.chosen_devices(index)
+            routes.append(
+                scenes.SceneRoute(
+                    name=panel.route_name,
+                    input_device=chosen["input"][0],
+                    input_channel=chosen["input"][1],
+                    output_device=chosen["output"][0],
+                    output_channel=chosen["output"][1],
+                    muted=panel.mute_checkbox.isChecked(),
+                    preset={k: v for k, v in panel.get_preset().items() if k not in scenes.LEFT_OUT},
+                )
+            )
+        return scenes.Scene(tuple(routes), self.show_all_devices)
+
+    def on_save_scene(self):
+        """Save every route under a name, asking first before replacing a scene of that name."""
+        text, ok = QInputDialog.getText(
+            self, "Save Scene", "Name of the scene:", QLineEdit.EchoMode.Normal, self.last_scene_name
+        )
+        if not ok:
+            return
+        try:
+            name = scenes.scene_name(text)
+            existing = scenes.scene_file(self.scenes_path, name)
+        except scenes.SceneError as e:
+            self.status_label.setText(f"Status: Could not save scene: {e}")
+            return
+        if existing is not None:
+            name = existing.stem.strip()
+            if not self.confirm("Replace Scene", f'Replace the scene "{name}" with the routes as they are now?'):
+                return
+        try:
+            scenes.save(self.scenes_path, name, self.current_scene())
+        except scenes.SceneError as e:
+            self.status_label.setText(f"Status: Could not save scene: {e}")
+            return
+        self.last_scene_name = name
+        self.status_label.setText(f"Status: Scene saved: {name}")
+
+    def load_scene(self, name):
+        """Replace every route with those of a scene, and say what could not be matched.
+
+        The file is checked in full first: a scene that cannot be used changes nothing. While
+        audio runs (or a lost device is waited for), the user is asked first; audio then
+        stops as Stop stops it, and starts again on the scene's routes, unless a device of
+        the scene is missing or a route of it names no device: the voice must not go
+        somewhere the user did not choose.
+        """
+        try:
+            path = scenes.scene_file(self.scenes_path, name)
+            if path is None:
+                raise scenes.SceneError("the file is not there any more")
+            scene, notes = scenes.read(path, self.route.preset_fields())
+        except scenes.SceneError as e:
+            self.status_label.setText(f'Status: Could not load scene "{name}": {e}')
+            return
+        active = self.audio_active()
+        if active:
+            question = f'Audio is running. Stop it, load the scene "{name}" and start it again?'
+            if not self.confirm("Load Scene", question):
+                return
+            # Its notes are about the routes that are about to be replaced. What it does
+            # that matters is look for devices that changed while audio ran.
+            self.stop_and_look()
+        missing = self.apply_scene(scene)
+        self.last_scene_name = name
+
+        if missing:
+            status = f'Status: Scene "{name}" loaded, but not every device was found'
+        else:
+            status = f"Status: Scene loaded: {name}"
+        details = missing + notes
+        if details:
+            status += f" ({'; '.join(details)})"
+        if not active:
+            self.status_label.setText(status)
+            return
+        if missing:
+            self.status_label.setText(f"{status}. Audio was not started again: press Start once the devices are right")
+            return
+        # A route that names no device keeps what its list shows, which nobody chose for it.
+        unchosen = [
+            f"no {side} device for {self.route_label(index)}"
+            for index, route in enumerate(scene.routes)
+            for side in ("input", "output")
+            if getattr(route, f"{side}_device") is None
+        ]
+        if unchosen:
+            self.status_label.setText(
+                f"{status}. Audio was not started again: the scene chooses {' and '.join(unchosen)}. "
+                "Press Start once the devices are right"
+            )
+            return
+        for index, panel in enumerate(self.routes):
+            if not panel.apply_devices():
+                self.status_label.setText(f"{status}. Audio was not started again: {self.missing_device(index)}")
+                return
+            panel.apply_stream_settings()
+        try:
+            self.audio_processor.start()
+        except AudioStartError as e:
+            self.status_label.setText(f"{status}. Audio could not be started again: {e}")
+            return
+        self.show_running(f"{status}. Running again")
+
+    def apply_scene(self, scene):
+        """Make the routes those of a checked scene. Only while no stream is open.
+
+        Returns a note for each device of the scene that is not listed, or listed without
+        the channel the scene picks. A device that is not listed is remembered as one
+        saved but missing at launch is (`stand_ins`), so it is selected again once it is back.
+        """
+        self.stand_ins.clear()  # the scene's devices are the choice now
+        self.set_show_all_devices(scene.show_all_devices)
+        while len(self.routes) > len(scene.routes):
+            self.remove_route(len(self.routes) - 1)
+        while len(self.routes) < len(scene.routes):
+            self.add_route()
+        # A setting the file leaves out (one written by hand, or saved before the setting
+        # existed) takes its default, so a scene loads the same whatever the routes were.
+        defaults = {k: v for k, v in {**NEUTRAL, **SESSION_DEFAULTS}.items() if k not in scenes.LEFT_OUT}
+        for panel, route in zip(self.routes, scene.routes):
+            panel.route_name = clean_route_name(route.name)
+            panel.apply_preset({**defaults, **route.preset})  # checked by scenes.read()
+            panel.mute_checkbox.setChecked(route.muted)
+        self.name_routes()
+
+        missing = [f"no devices could be listed: {self.scan_problem}"] if self.scan_problem is not None else []
+        several = len(self.routes) > 1
+        for index, (panel, route) in enumerate(zip(self.routes, scene.routes)):
+            of_route = f" of {self.route_label(index)}" if several else ""
+            for side, picker in (("input", panel.input), ("output", panel.output)):
+                identity, channel = getattr(route, f"{side}_device"), getattr(route, f"{side}_channel")
+                if picker.restore(identity, channel):
+                    continue
+                label = self.device_label(identity)
+                if picker.identity() == identity:
+                    missing.append(f'the {side} device{of_route}, "{label}", has no channel {channel + 1}: All is selected')
+                    continue
+                now = picker.device.currentText()
+                instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
+                missing.append(f'the {side} device{of_route}, "{label}", was not found: {instead}')
+                self.stand_ins[picker] = (identity, channel, label, picker.identity())
+        self.tabs.setCurrentIndex(0)
+        self.show_matching_builtin_preset()
+        return missing
+
+    def on_rename_scene(self, name):
+        """Give a scene another name; never that of another scene."""
+        text, ok = QInputDialog.getText(self, "Rename Scene", "New name:", QLineEdit.EchoMode.Normal, name)
+        if not ok:
+            return
+        try:
+            path = scenes.scene_file(self.scenes_path, name)
+            if path is None:
+                raise scenes.SceneError("its file is not there any more")
+            new_name = scenes.scene_name(text)
+            scenes.rename(path, new_name)
+        except scenes.SceneError as e:
+            self.status_label.setText(f'Status: Could not rename scene "{name}": {e}')
+            return
+        if self.last_scene_name == name:
+            self.last_scene_name = new_name
+        self.status_label.setText(f'Status: Scene "{name}" renamed to "{new_name}"')
+
+    def on_delete_scene(self, name):
+        """Delete a scene's file, once the user has said so. The routes stay as they are."""
+        question = f'Delete the scene "{name}"? Its file is deleted. The routes stay as they are.'
+        if not self.confirm("Delete Scene", question):
+            return
+        try:
+            path = scenes.scene_file(self.scenes_path, name)
+            if path is not None:
+                scenes.remove(path)
+        except scenes.SceneError as e:
+            self.status_label.setText(f'Status: Could not delete scene "{name}": {e}')
+            return
+        if self.last_scene_name == name:
+            self.last_scene_name = ""
+        self.status_label.setText(f"Status: Scene deleted: {name}")
+
     # --- running -------------------------------------------------------------------
 
     def update_level_meters(self, levels):
@@ -1161,25 +1386,34 @@ class MainWindow(QMainWindow):
         if notes:
             self.status_label.setText(f"Status: Stopped ({'; '.join(notes)})")
 
+    def chosen_devices(self, index):
+        """The device and channel the user chose on each side of a route: {"input": (identity, channel), ...}.
+
+        While a lost device is waited for, or after one went away (`stand_ins`), a list may
+        show another device in its place: the device the user chose is the one given.
+        """
+        if self.reconnect_timer.isActive():
+            return {side: wanted[:2] for side, wanted in self.reconnect_wanted[index].items()}
+        panel = self.routes[index]
+        chosen = {}
+        for side, picker in (("input", panel.input), ("output", panel.output)):
+            stand_in = self.stand_ins.get(picker)
+            if stand_in is not None and stand_in[3] == picker.identity():
+                chosen[side] = stand_in[:2]
+            else:
+                chosen[side] = (picker.identity(), picker.channel.currentData())
+        return chosen
+
     def save_settings(self):
         """Remember the routes and their settings for the next session.
 
         While a lost device is waited for, or after one went away (`stand_ins`), a list may
-        show another device in its place: the devices the user chose are the ones remembered.
+        show another device in its place: the devices the user chose are the ones remembered
+        (`chosen_devices()`).
         """
-        waiting = self.reconnect_timer.isActive()
         routes = []
         for index, panel in enumerate(self.routes):
-            if waiting:
-                chosen = self.reconnect_wanted[index]
-            else:
-                chosen = {}
-                for side, picker in (("input", panel.input), ("output", panel.output)):
-                    stand_in = self.stand_ins.get(picker)
-                    if stand_in is not None and stand_in[3] == picker.identity():
-                        chosen[side] = stand_in[:3]
-                    else:
-                        chosen[side] = (picker.identity(), picker.channel.currentData(), "")
+            chosen = self.chosen_devices(index)
             routes.append(
                 {
                     "name": panel.route_name,
