@@ -49,7 +49,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - Double-click the tab of a route to give it a name, such as *Discord* or *Headphones*. The tab and the messages about that route use it. Leave the name empty to go back to the number. Names can be changed at any time, also while audio is running
 - Routes cannot be added, removed, or rewired while audio is running
 - **Mute**, under the meters of a route, silences that route alone. Nothing of it is played, while its input meter still shows what comes in and the other routes play on. Its effects keep running, so unmuting picks up at once. The tab of a muted route says *(muted)*. Mute can be switched at any time, also while audio is running, and is remembered between launches. It is not part of a preset
-- **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a new buffer size or number of pitch voices for it takes effect. One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), all audio stops and the app waits for the device as it does for one that stops responding (see [Devices](#devices)); **Stop** gives up waiting
+- **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a buffer size or number of pitch voices that a preset or **Reset to Defaults** gave it while audio ran takes effect (the two controls themselves are locked while audio runs). One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), all audio stops and the app waits for the device as it does for one that stops responding (see [Devices](#devices)); **Stop** gives up waiting
 
 ### Devices
 
@@ -124,7 +124,7 @@ openvchange
 3. **Start.** Watch the meters. If the red light on the input meter comes on, turn the microphone down. If the one on the output meter comes on, turn the gain down.
 4. **Stop** ends processing. **Reset to Defaults** returns every setting of the route shown to neutral.
 
-Settings can be changed while audio is running, with two exceptions. The buffer size and the number of pitch voices, both under **Advanced Settings**, take effect at the next start, or when the route is restarted with **Restart Route**. Both belong to a route; a device that two routes use with different buffer sizes is opened with the larger one.
+Settings can be changed while audio is running, with two exceptions. The buffer size and the number of pitch voices, both under **Advanced Settings**, are locked while audio runs and take effect at the next start. A preset that holds them (**Load Preset**, or a preset file of yours that has them) or **Reset to Defaults** can still change them while audio runs; they then take effect at the next start, or at once for that route with **Restart Route**. Both belong to a route; a device that two routes use with different buffer sizes is opened with the larger one.
 
 ### Delay through the app
 

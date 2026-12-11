@@ -621,7 +621,8 @@ class AudioProcessor(QObject):
         Raises AudioStartError, with a message for the status line, if a device refuses the
         rate or a stream cannot be opened or started again. Every stream is stopped then:
         the routes on that device cannot run, and the window waits for it as for a device
-        that stopped responding.
+        that stopped responding. The route keeps the dropouts it had counted, as after a
+        start that fails.
         """
         if not self.running or self.failed:
             raise RuntimeError("a route can only be restarted while audio is running")
@@ -642,6 +643,8 @@ class AudioProcessor(QObject):
         self.stream_ends = [self.stream_ends[index] for index in kept]
         for stream in closing:
             close_stream(stream)
+        # Nothing counts for the route now. A restart that fails puts this back.
+        counted = self.dropouts(route)
 
         # The input of the route has no stream now, so nothing runs its effects: the one
         # time its stream settings can change.
@@ -674,10 +677,12 @@ class AudioProcessor(QObject):
                 stream.start_stream()
         except AudioStartError:
             self.stop()
+            route.dropouts = counted
             raise
         except Exception as e:  # PortAudio raises several unrelated types
             logger.exception("Could not open the streams of a route again")
             self.stop()
+            route.dropouts = counted
             raise AudioStartError(describe(e)) from e
         logger.info("Route %d restarted on %s", self.routes.index(route) + 1, "; ".join(self.stream_devices[opened:]))
         return interrupted

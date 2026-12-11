@@ -264,6 +264,20 @@ def test_a_stream_that_fails_on_a_restart_stops_every_stream_with_portaudios_rea
     assert all(s.closed for s in p.pa.streams)
 
 
+def test_a_restart_that_fails_keeps_the_dropouts_the_route_had(qapp, devices):
+    p = engine((MIC_A, SPEAKERS), (MIC_B, CABLE))
+    p.start()
+    capturing(p, MIC_B).feed(bytes(2 * BLOCK), status=pyaudio.paInputOverflow)
+    assert p.dropouts(p.routes[1]) == 1
+    p.pa.get_device_info_by_index(CABLE)["unavailable"] = True
+
+    with pytest.raises(AudioStartError):
+        p.restart_route(p.routes[1])
+
+    # The route never started again, so what it had counted is still what is shown.
+    assert [p.dropouts(route) for route in p.routes] == [0, 1]
+
+
 def test_only_a_running_route_can_be_restarted(devices):
     p = engine((MIC_A, SPEAKERS))
     with pytest.raises(RuntimeError, match="while audio is running"):
