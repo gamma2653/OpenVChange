@@ -280,17 +280,48 @@ def test_main_holds_the_lock_while_the_app_runs_and_gives_it_back(started):
     assert not instance.default_path().exists()
 
 
-def test_main_gives_the_lock_back_when_the_window_cannot_be_built(started, monkeypatch, held):
-    def broken(**kwargs):
-        raise RuntimeError("no window")
+def broken_window(**kwargs):
+    raise RuntimeError("no window")
 
-    monkeypatch.setattr(app_main, "MainWindow", broken)
 
-    with pytest.raises(RuntimeError, match="no window"):
-        app_main.main(["openvchange"])
+def test_main_gives_the_lock_back_when_the_window_cannot_be_built(started, monkeypatch, held, capsys):
+    monkeypatch.setattr(app_main, "MainWindow", broken_window)
 
+    assert run_main() == 1
+
+    assert "OpenVChange could not start: RuntimeError: no window." in capsys.readouterr().err
     assert not instance.default_path().exists()
     assert take(instance.default_path(), held).held
+
+
+def test_a_window_that_cannot_be_built_shows_no_box_without_a_screen(started, monkeypatch):
+    boxes = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: boxes.append(args))
+    monkeypatch.setattr(app_main, "MainWindow", broken_window)
+
+    assert run_main() == 1
+
+    assert boxes == []  # on the offscreen platform it would wait for a click nobody can make
+
+
+def test_a_window_that_cannot_be_built_is_logged_and_shown_with_where_the_log_is(
+    started, monkeypatch, tmp_path, caplog
+):
+    log_path = tmp_path / "openvchange.log"
+    monkeypatch.setattr(logs, "start", lambda path=None: log_path)
+    boxes = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: boxes.append(args))
+    monkeypatch.setattr(app_main, "HEADLESS_PLATFORMS", ())
+    monkeypatch.setattr(app_main, "MainWindow", broken_window)
+
+    with caplog.at_level(logging.INFO):
+        assert run_main() == 1
+
+    assert len(boxes) == 1
+    assert boxes[0][2] == f"OpenVChange could not start: RuntimeError: no window. Details are in the log: {log_path}"
+    failures = [record for record in caplog.records if record.getMessage() == "The window could not be built"]
+    assert len(failures) == 1
+    assert failures[0].exc_info is not None  # with its traceback
 
 
 def test_a_second_copy_prints_why_and_shows_no_box_without_a_screen(started, held, monkeypatch, capsys):

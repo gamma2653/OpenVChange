@@ -1288,11 +1288,8 @@ class MainWindow(QMainWindow):
         """
         if self.closed:
             return
-        text = describe(error)
-        name = type(error).__name__
-        what = text if text == name else f"{name}: {text}"
         where = f" Details are in the log: {self.log_path}" if self.log_path is not None else ""
-        self.status_label.setText(f"Status: Something went wrong: {what}.{where}")
+        self.status_label.setText(f"Status: Something went wrong: {error_summary(error)}.{where}")
 
     # --- settings ------------------------------------------------------------------
 
@@ -1485,13 +1482,50 @@ def identify_to_windows():
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("OpenVChange")
 
 
+def error_summary(error):
+    """An exception in one line for the user: its type, then its message unless that is just the type."""
+    text = describe(error)
+    name = type(error).__name__
+    return text if text == name else f"{name}: {text}"
+
+
+def asked_style(qt_args, environ=None):
+    """The widget style the command line or QT_STYLE_OVERRIDE asks Qt for, or None.
+
+    Read as Qt reads it: `-style name` or `-style=name`, with one dash or two, the last one
+    given winning, and the variable only when the command line names none. `qt_args` starts
+    with the program.
+    """
+    environ = os.environ if environ is None else environ
+    args = list(qt_args)[1:]
+    given = ""
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        option = arg[1:] if arg.startswith("--") else arg
+        if option.startswith("-style="):
+            given = option[len("-style=") :]
+        elif option == "-style" and index + 1 < len(args):
+            index += 1
+            given = args[index]
+        index += 1
+    return given or environ.get("QT_STYLE_OVERRIDE") or None
+
+
 def make_application(qt_args):
-    """The QApplication, named and styled as OpenVChange."""
+    """The QApplication, named and styled as OpenVChange.
+
+    Its look is Fusion, unless the command line (`-style`) or QT_STYLE_OVERRIDE asks for a
+    style Qt has: Qt has applied that one already, and it is kept.
+    """
     identify_to_windows()
+    asked = asked_style(qt_args)
     app = QApplication(qt_args)
     app.setApplicationName("OpenVChange")
     app.setApplicationVersion(__version__)
-    app.setStyle("Fusion")
+    # Nothing was asked for, or a style Qt does not have, in whose place it took its default.
+    if asked is None or app.style().name().casefold() != asked.casefold():
+        app.setStyle("Fusion")
     app.setWindowIcon(application_icon())
     return app
 
@@ -1505,6 +1539,7 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="openvchange",
         description="A real-time voice changer and audio router.",
+        epilog="Options it does not know are Qt's and are passed on to it, such as -style windows or -platform offscreen.",
         allow_abbrev=False,
     )
     parser.add_argument(
@@ -1553,6 +1588,19 @@ def tell_already_running(message):
     say(message, error=True)
     if QGuiApplication.platformName() not in HEADLESS_PLATFORMS:
         QMessageBox.warning(None, "OpenVChange", message)
+
+
+def tell_cannot_start(error, log_path):
+    """Say that the window could not be built, and where the details are.
+
+    The packaged app has no console, so without the message box a start that fails would end
+    without a word. As for a second copy, there is no box where the platform shows nothing.
+    """
+    where = f" Details are in the log: {log_path}" if log_path is not None else ""
+    message = f"OpenVChange could not start: {error_summary(error)}.{where}"
+    say(message, error=True)
+    if QGuiApplication.platformName() not in HEADLESS_PLATFORMS:
+        QMessageBox.critical(None, "OpenVChange", message)
 
 
 def check_instance_lock(guard):
@@ -1678,7 +1726,14 @@ def main(argv=None):
     # Given back however the session ends, also when the window cannot be built, so that
     # no lock file is left for the next start to find.
     try:
-        window = MainWindow(log_path=log_path, log_problem=log_problem)
+        try:
+            window = MainWindow(log_path=log_path, log_problem=log_problem)
+        except Exception as e:
+            # The excepthook would log it too, but tell nobody: nothing reports to a window
+            # that is not there.
+            logger.exception("The window could not be built")
+            tell_cannot_start(e, log_path)
+            sys.exit(1)
         errors.report = window.report_unhandled
         window.show()
         code = app.exec()

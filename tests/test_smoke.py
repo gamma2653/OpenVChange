@@ -2,6 +2,7 @@
 
 import sys
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QTimer
@@ -32,6 +33,110 @@ def test_without_options_the_app_starts_as_usual():
 
     assert not options.smoke
     assert qt_args == ["openvchange"]
+
+
+def test_help_says_that_other_options_go_to_qt(capsys):
+    with pytest.raises(SystemExit) as ended:
+        parse_args(["openvchange", "--help"])
+
+    assert ended.value.code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "--smoke" in out
+    assert "Options it does not know are Qt's and are passed on to it" in out
+
+
+@pytest.mark.parametrize(
+    ("args", "style"),
+    [
+        (["openvchange"], None),
+        (["openvchange", "-style", "windows"], "windows"),
+        (["openvchange", "-style=windows"], "windows"),
+        (["openvchange", "--style", "windows"], "windows"),
+        (["openvchange", "--style=windows"], "windows"),
+        (["openvchange", "-style", "windows", "-style=fusion"], "fusion"),
+        (["openvchange", "-platform", "offscreen", "-style", "windows"], "windows"),
+        (["openvchange", "-style"], None),
+        (["openvchange", "-style="], None),
+        (["openvchange", "-stylesheet", "look.qss"], None),
+        (["openvchange", "windows"], None),
+    ],
+)
+def test_the_style_asked_for_is_read_as_qt_reads_it(args, style):
+    assert app_main.asked_style(args, environ={}) == style
+
+
+def test_the_style_variable_counts_unless_the_command_line_names_one():
+    environ = {"QT_STYLE_OVERRIDE": "windows"}
+
+    assert app_main.asked_style(["openvchange"], environ=environ) == "windows"
+    assert app_main.asked_style(["openvchange", "-style", "fusion"], environ=environ) == "fusion"
+    assert app_main.asked_style(["openvchange"], environ={"QT_STYLE_OVERRIDE": ""}) is None
+
+
+class FakeApplication:
+    """Stands in for QApplication. `applied` is the style Qt took: the one asked for, or its default."""
+
+    applied = "windowsvista"
+
+    def __init__(self, args):
+        self.args = list(args)
+        self.styles_set = []
+
+    def setApplicationName(self, name):
+        pass
+
+    def setApplicationVersion(self, version):
+        pass
+
+    def setWindowIcon(self, icon):
+        pass
+
+    def setStyle(self, style):
+        self.styles_set.append(style)
+
+    def style(self):
+        applied = self.applied
+        return SimpleNamespace(name=lambda: applied)
+
+
+@pytest.fixture
+def fake_application(qapp, monkeypatch):
+    """make_application() builds a FakeApplication: the tests' QApplication is the only one there can be."""
+    monkeypatch.setattr(app_main, "QApplication", FakeApplication)
+    monkeypatch.setattr(app_main, "identify_to_windows", lambda: None)
+    monkeypatch.delenv("QT_STYLE_OVERRIDE", raising=False)
+    return FakeApplication
+
+
+def test_the_app_looks_like_fusion_when_no_style_is_asked_for(fake_application):
+    app = app_main.make_application(["openvchange"])
+
+    assert app.styles_set == ["Fusion"]
+
+
+def test_a_style_asked_for_on_the_command_line_is_kept(fake_application, monkeypatch):
+    monkeypatch.setattr(fake_application, "applied", "Windows")
+
+    app = app_main.make_application(["openvchange", "-style", "windows"])
+
+    assert app.styles_set == []
+    assert app.args == ["openvchange", "-style", "windows"]  # Qt still gets the option
+
+
+def test_a_style_asked_for_in_the_environment_is_kept(fake_application, monkeypatch):
+    monkeypatch.setenv("QT_STYLE_OVERRIDE", "windows")
+    monkeypatch.setattr(fake_application, "applied", "windows")
+
+    app = app_main.make_application(["openvchange"])
+
+    assert app.styles_set == []
+
+
+def test_a_style_qt_does_not_have_gives_fusion(fake_application):
+    # Qt warns and takes its default in its place.
+    app = app_main.make_application(["openvchange", "-style=nosuch"])
+
+    assert app.styles_set == ["Fusion"]
 
 
 def test_main_runs_the_smoke_check_and_exits_with_its_code(qapp, tmp_path, monkeypatch):
