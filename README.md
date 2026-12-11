@@ -164,6 +164,8 @@ OpenVChange writes what happens while it runs to `openvchange.log`, beside `sett
 - every message of the status line;
 - the details of any error, including an error nothing else caught. When such an error happens in the window itself, it is also named in the status line, with where the log is.
 
+If the window cannot be opened at all, OpenVChange says so in a message box (`OpenVChange could not start: ...`), names the log file that holds the details, and closes. Started from a console, it also prints the message there; without a display (Qt's `offscreen` or `minimal` platform) it only prints it.
+
 It holds no audio. When something goes wrong, this is the file to read, or to attach to a bug report. Read it before you share it: it names your devices, routes, and preset files.
 
 **Open Log Folder**, at the foot of **Advanced Settings**, opens the folder, and the status line names the file. Hover over the button to see the path.
