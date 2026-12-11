@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from openvchange import __version__, instance, logs, presets, resources, settings
-from openvchange.audio import AudioProcessor, AudioStartError, describe
+from openvchange.audio import AudioProcessor, AudioStartError, DeviceScanError, describe
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.devicewatch import DeviceWatcher
 from openvchange.hotkey import HotkeyError
@@ -105,6 +105,9 @@ class MainWindow(QMainWindow):
         self.device_watch = DeviceWatcher(self)
         self.device_watch.changed.connect(self.on_devices_changed)
         self.devices_changed = False
+        # Why the last look for devices found none because PortAudio could not be started,
+        # or None when it could (`look_for_devices()`).
+        self.scan_problem = None
 
         # Per device list (DevicePicker), a device the user chose that went away while audio
         # was stopped, that a wait for a lost device gave up on, or that was saved but is not
@@ -416,6 +419,20 @@ class MainWindow(QMainWindow):
             return identity
         return f"{name} [{host_api}]" if self.show_all_devices else name
 
+    def look_for_devices(self):
+        """Have the engine look for devices again. Returns a note on why it could not, or none.
+
+        A look that fails leaves no device listed, and the next one tries again. Only while
+        no stream is open.
+        """
+        try:
+            self.audio_processor.refresh_devices()
+        except DeviceScanError as e:
+            self.scan_problem = str(e)
+            return [f"no devices could be listed: {e}"]
+        self.scan_problem = None
+        return []
+
     def device_pickers(self):
         """Every device list: (route index, "input" or "output", its DevicePicker)."""
         for index, panel in enumerate(self.routes):
@@ -429,14 +446,15 @@ class MainWindow(QMainWindow):
         populate_devices does, and remembered in `stand_ins`. A remembered device that is
         listed again is selected again, as long as its list still shows what replaced it: a
         device the user picked since counts instead. One that is back without the channel
-        that was picked is selected with All, and the note says so. Only while no stream is
-        open.
+        that was picked is selected with All, and the note says so. If PortAudio cannot look,
+        nothing is listed, the first note says why, and every selected device is remembered
+        as one that went away. Only while no stream is open.
         """
         shown = {
             picker: (picker.identity(), picker.channel.currentData(), picker.device.currentText())
             for _, _, picker in self.device_pickers()
         }
-        self.audio_processor.refresh_devices()
+        problem = self.look_for_devices()
         self.log_devices()
         notes = self.populate_devices()
         several = len(self.routes) > 1
@@ -458,7 +476,7 @@ class MainWindow(QMainWindow):
             else:
                 # Still away. What stands in for it may have changed too.
                 self.stand_ins[picker] = (*chosen[:3], picker.identity())
-        return notes
+        return problem + notes
 
     def on_devices_changed(self):
         """Windows says devices were plugged in or removed."""
@@ -883,6 +901,10 @@ class MainWindow(QMainWindow):
                 f"Status: Stopped: could not reconnect within {seconds} seconds after {lost} stopped responding "
                 f"({'; '.join(notes)})"
             )
+        elif self.scan_problem is not None:
+            self.status_label.setText(
+                f"Status: Could not look for the devices ({self.scan_problem}); trying again, press Stop to give up"
+            )
         elif missing:
             waiting = ", ".join(dict.fromkeys(missing))
             self.status_label.setText(f"Status: Waiting for {waiting} to come back; press Stop to give up")
@@ -896,13 +918,13 @@ class MainWindow(QMainWindow):
 
         Returns what is not back, as the status line names it (`"<device>"`, or `channel 2
         of "<device>"` for a device that came back without the channel the route used), and
-        a note on each. Only while no stream is open.
+        a note on each, after one on why nothing could be listed if PortAudio could not look.
+        Only while no stream is open.
         """
-        self.audio_processor.refresh_devices()
+        notes = self.look_for_devices()
         self.populate_devices()
         several = len(self.routes) > 1
         missing = []
-        notes = []
         for index, (panel, wanted) in enumerate(zip(self.routes, self.reconnect_wanted)):
             of_route = f" of {self.route_label(index)}" if several else ""
             for side, picker in (("input", panel.input), ("output", panel.output)):
@@ -970,7 +992,7 @@ class MainWindow(QMainWindow):
                 return
             show_all = saved.get("show_all_devices", False)
             if not isinstance(show_all, bool):
-                raise settings.DamagedSettings("the file is damaged")
+                raise settings.DamagedSettings('the file is damaged: "show_all_devices" is not true or false')
             routes = settings.routes(saved)
             # The whole file is checked before anything is applied.
             fields = self.route.preset_fields()
@@ -1023,10 +1045,13 @@ class MainWindow(QMainWindow):
                     # selected again once it is back, and what the save at close keeps,
                     # unless the user picks another device or starts on the one shown.
                     self.stand_ins[picker] = (identity, channel, self.device_label(identity), picker.identity())
-            shortcut = route["shortcut"]
-            if isinstance(shortcut, str) and shortcut:
+            shortcut = route["shortcut"]  # text or None: settings.routes() checked it
+            if shortcut:
                 wanted = QKeySequence.fromString(shortcut, QKeySequence.SequenceFormat.PortableText)
                 try:
+                    if wanted.isEmpty():
+                        # Setting it would only remove the shortcut, without a word.
+                        raise HotkeyError("it is not a shortcut this version knows")
                     panel.set_shortcut(wanted)
                 except HotkeyError as e:
                     notes.append(f"the shortcut {shortcut}{of_route} cannot be used: {e}")

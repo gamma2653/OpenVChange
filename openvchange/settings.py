@@ -110,12 +110,17 @@ def routes(data: dict) -> list[dict]:
     A route is {"name", "input_device", "input_channel", "output_device", "output_channel",
     "shortcut", "preset"}, where the preset holds its settings and is not checked here.
     The name is text, empty for a route known by its number; files without one give "".
+    The shortcut is text (Qt's portable form), or absent or null for none. A device that
+    is not text is left to the window, which counts it as not found.
     Settings from before there were routes name one input device, one output device,
-    one shortcut, and one preset; they give one route.
+    one shortcut (`effects_shortcut`), and one preset; they give one route.
 
-    Raises DamagedSettings if the file says something else than this.
+    Raises DamagedSettings if the file says something else than this. Its message says
+    which value of which route is wrong, for the status line.
     """
     if "routes" not in data:
+        if not is_text(data.get("effects_shortcut")):
+            raise DamagedSettings('the file is damaged: "effects_shortcut" is not text')
         return [
             {
                 "name": "",
@@ -129,16 +134,22 @@ def routes(data: dict) -> list[dict]:
         ]
 
     saved = data["routes"]
-    if not isinstance(saved, list) or not saved or not all(isinstance(route, dict) for route in saved):
-        raise DamagedSettings("the file is damaged")
-    for route in saved:
+    if not isinstance(saved, list):
+        raise DamagedSettings('the file is damaged: "routes" is not a list')
+    if not saved:
+        raise DamagedSettings('the file is damaged: "routes" is empty')
+    for number, route in enumerate(saved, start=1):
+        if not isinstance(route, dict):
+            raise DamagedSettings(f"the file is damaged: route {number} is not a JSON object")
         for side in ("input", "output"):
             channel = route.get(f"{side}_channel")
             if channel is not None and not is_count(channel):
-                raise DamagedSettings("the file is damaged")
-        name = route.get("name")
-        if name is not None and not isinstance(name, str):
-            raise DamagedSettings("the file is damaged")
+                raise DamagedSettings(
+                    f'the file is damaged: the "{side}_channel" of route {number} is not a channel number'
+                )
+        for key in ("name", "shortcut"):
+            if not is_text(route.get(key)):
+                raise DamagedSettings(f'the file is damaged: the "{key}" of route {number} is not text')
     return [
         {
             "name": route.get("name") or "",
@@ -151,6 +162,11 @@ def routes(data: dict) -> list[dict]:
         }
         for route in saved
     ]
+
+
+def is_text(value: object) -> bool:
+    """Whether a value is text, or None for a value that was left out."""
+    return value is None or isinstance(value, str)
 
 
 def is_count(value: object) -> bool:

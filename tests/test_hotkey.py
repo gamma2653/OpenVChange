@@ -6,7 +6,9 @@ import os
 import sys
 
 import pytest
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence
+from PySide6.QtWidgets import QApplication
 
 from openvchange import hotkey
 from openvchange.__main__ import MainWindow
@@ -19,8 +21,10 @@ from openvchange.hotkey import (
     WM_HOTKEY,
     GlobalHotkey,
     HotkeyError,
+    shifted_digit,
     to_windows,
 )
+from openvchange.widgets import ShortcutEdit
 from tests.fakes import FakeHotkeyBackend
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
@@ -40,6 +44,7 @@ def keys(text: str) -> QKeySequence:
         ("Ctrl+Alt+E", MOD_CONTROL | MOD_ALT, 0x45),
         ("Ctrl+Shift+F9", MOD_CONTROL | MOD_SHIFT, 0x78),
         ("Alt+7", MOD_ALT, 0x37),
+        ("Ctrl+Shift+1", MOD_CONTROL | MOD_SHIFT, 0x31),
         ("F13", 0, 0x7C),
         ("Shift+F1", MOD_SHIFT, 0x70),
         ("F24", 0, 0x87),
@@ -68,6 +73,40 @@ def test_other_keys_are_refused(qapp, text):
 def test_only_a_single_combination_is_accepted(qapp, text):
     with pytest.raises(HotkeyError, match="single key combination"):
         to_windows(keys(text))
+
+
+# --- Shift with a digit ----------------------------------------------------------
+
+CTRL = Qt.KeyboardModifier.ControlModifier
+ALT = Qt.KeyboardModifier.AltModifier
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+
+
+@pytest.mark.parametrize(
+    ("modifiers", "native_key", "expected"),
+    [
+        (CTRL | SHIFT, 0x31, "Ctrl+Shift+1"),
+        (ALT | SHIFT, 0x30, "Alt+Shift+0"),
+        (CTRL | ALT | SHIFT, 0x39, "Ctrl+Alt+Shift+9"),
+        (SHIFT, 0x35, "Shift+5"),
+    ],
+)
+def test_shift_and_a_digit_key_give_that_digit(qapp, modifiers, native_key, expected):
+    assert QKeySequence(shifted_digit(modifiers, native_key)) == keys(expected)
+
+
+@pytest.mark.parametrize(
+    ("modifiers", "native_key"),
+    [
+        (CTRL, 0x31),  # no Shift: Qt records the digit itself
+        (CTRL | SHIFT, 0x45),  # a letter
+        (CTRL | SHIFT, 0x61),  # 1 on the number pad
+        (CTRL | SHIFT, 0x78),  # F9
+        (CTRL | SHIFT, 0),  # no Windows code at all
+    ],
+)
+def test_other_presses_are_left_to_qt(modifiers, native_key):
+    assert shifted_digit(modifiers, native_key) is None
 
 
 # --- registering -----------------------------------------------------------------
@@ -246,6 +285,60 @@ def enter(window, text: str) -> None:
     """Type a shortcut into the field and leave it."""
     window.route.hotkey_edit.setKeySequence(keys(text))
     window.route.hotkey_edit.editingFinished.emit()
+
+
+def press(widget, key, modifiers, native_key, text):
+    """Deliver a key press to a widget, as Qt does for one made while it has the focus.
+
+    The event goes to the widget alone: nothing reaches the system or another application.
+    """
+    QApplication.sendEvent(widget, QKeyEvent(QEvent.Type.KeyPress, key.value, modifiers, 0, native_key, 0, text))
+
+
+@pytest.fixture
+def windows_keys(monkeypatch):
+    """Read the native key codes of the presses as Windows' codes, as on Windows."""
+    monkeypatch.setattr(ShortcutEdit, "windows_keys", True)
+
+
+def test_the_field_records_one_combination(window):
+    assert isinstance(window.route.hotkey_edit, ShortcutEdit)
+    assert window.route.hotkey_edit.maximumSequenceLength() == 1
+
+
+def test_ctrl_shift_and_a_digit_are_recorded_as_that_digit(window, windows_keys):
+    # On a US keyboard, Shift+1 types "!", which Qt would record.
+    press(window.route.hotkey_edit, Qt.Key.Key_Exclam, CTRL | SHIFT, 0x31, "!")
+
+    assert window.route.hotkey_edit.keySequence() == keys("Ctrl+Shift+1")
+    assert window.route.hotkey.sequence == keys("Ctrl+Shift+1")
+    assert window.route.hotkey.backend.registered == {HOTKEY_ID: (MOD_CONTROL | MOD_SHIFT, 0x31)}
+    assert window.status_label.text() == "Status: Ctrl+Shift+1 now switches the effects"
+
+
+def test_shift_and_a_digit_alone_are_refused_by_the_digit_they_are(window, windows_keys):
+    press(window.route.hotkey_edit, Qt.Key.Key_Exclam, SHIFT, 0x31, "!")
+
+    assert window.status_label.text() == (
+        "Status: Shift+1 cannot be used: it needs Ctrl, Alt, or the Windows key, "
+        "or it would get in the way of typing"
+    )
+    assert window.route.hotkey.sequence.isEmpty()
+    assert window.route.hotkey_edit.keySequence().isEmpty()
+
+
+def test_a_shortcut_with_shift_and_a_digit_survives_a_restart(qapp, settings_path, windows_keys):
+    w = MainWindow()
+    press(w.route.hotkey_edit, Qt.Key.Key_At, ALT | SHIFT, 0x32, "@")
+    w.close()
+    assert json.loads(settings_path.read_text())["routes"][0]["shortcut"] == "Alt+Shift+2"
+
+    w = MainWindow()
+
+    assert w.route.hotkey.sequence == keys("Alt+Shift+2")
+    assert w.route.hotkey.backend.registered == {HOTKEY_ID: (MOD_ALT | MOD_SHIFT, 0x32)}
+    assert w.status_label.text() == "Status: Stopped"
+    w.close()
 
 
 def test_no_shortcut_is_set_by_default(window):
