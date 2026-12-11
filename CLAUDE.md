@@ -124,7 +124,9 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 **`openvchange/dsp.py`** - Signal processing
 - `EffectsChain`: every effect, working on float32 NumPy arrays
 - Must not import Qt or PyAudio (a test enforces this), so it can be tested and reused on its own
-- `reset()` clears all history when a stream starts; `reset_effect_states()` clears only filter and envelope state and is used by the bypass
+- `reset()` clears all history when a stream starts. `reset_effect_states()` is what the bypass calls on every buffer, so it stays cheap: it clears filter and envelope state at once and only marks the delay and pitch lines (`lines_stale`), which `process()` empties (`clear_lines()`) before the next buffer, so re-enabling never plays audio from before the bypass
+- While the delay is 0 or the pitch is left alone, each buffer is still written into that effect's line (`write_line()`), so turning it on starts from recent audio, never from what the line held when it was last used. A pitch shift used again places its voices half the line behind the newest sample (`place_pitch_voices()`, as `reset()` does)
+- An expander, compressor or de-esser that is switched off goes back to the state of a fresh chain (`_rest_expander()` and the like; the de-esser also drops its band filter), so switching it on again starts afresh
 - Needs NumPy and nothing else. Do not add SciPy back for a function or two: it doubles the size of the executable
 
 **`openvchange/filters.py`** - Second-order filters

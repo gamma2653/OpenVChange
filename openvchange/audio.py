@@ -393,8 +393,9 @@ class AudioProcessor(QObject):
         """
         input_peak = peak(data)
 
-        # Bypass - return input untouched, but drop stale filter state
-        # so re-enabling the chain does not click.
+        # Bypass - return input untouched, but drop what the effects remember (filter and
+        # envelope state, the delay and pitch lines) so re-enabling the chain does not
+        # click or play back audio from before the bypass.
         if not route.effects_enabled:
             route.effects.reset_effect_states()
             processed, unclipped = data, input_peak
