@@ -366,7 +366,8 @@ def test_starting_losing_a_device_and_reconnecting_are_logged(qapp, caplog):
 
     lost = "Microphone (USB Audio) and Speakers (Realtek)"
     said = messages(caplog)
-    started = [message for message in said if message.startswith("Audio started at ")]
+    starts = [index for index, message in enumerate(said) if message.startswith("Audio started at ")]
+    started = [said[index] for index in starts]
     assert len(started) == 2
     assert all(message.endswith(f"Hz on {lost}") for message in started)
     assert "Status: Running" in said
@@ -374,7 +375,8 @@ def test_starting_losing_a_device_and_reconnecting_are_logged(qapp, caplog):
     assert f"Status: {lost} stopped responding. Trying to reconnect; press Stop to give up" in said
     assert f"Looking for the devices again (attempt 1 of {RECONNECT_ATTEMPTS})" in said
     assert f"Status: Running again after {lost} stopped responding" in said
-    assert said.index(f"The audio stream of {lost} stopped by itself") < said.index(started[1])
+    # Both start messages read the same, so compare positions rather than looking them up by text.
+    assert starts[0] < said.index(f"The audio stream of {lost} stopped by itself") < starts[1]
     window.close()
 
 
