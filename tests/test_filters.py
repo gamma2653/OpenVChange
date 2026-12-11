@@ -211,6 +211,52 @@ def test_filter_keeps_its_state_when_redesigned():
     assert steps[49] <= 1.5 * np.max(np.delete(steps, 49))
 
 
+REDESIGNS = {
+    "highpass 80 to 81 Hz": (filters.highpass(80.0, SAMPLE_RATE), filters.highpass(81.0, SAMPLE_RATE)),
+    "highpass 80 to 500 Hz": (filters.highpass(80.0, SAMPLE_RATE), filters.highpass(500.0, SAMPLE_RATE)),
+    "lowpass 1 to 3 kHz": (filters.lowpass(1000.0, SAMPLE_RATE), filters.lowpass(3000.0, SAMPLE_RATE)),
+    "bass +6 to +7 dB": (filters.shelf(250.0, SAMPLE_RATE, 6.0, False), filters.shelf(250.0, SAMPLE_RATE, 7.0, False)),
+    "bass +12 to -12 dB": (
+        filters.shelf(250.0, SAMPLE_RATE, 12.0, False),
+        filters.shelf(250.0, SAMPLE_RATE, -12.0, False),
+    ),
+    "treble +6 to +7 dB": (
+        filters.shelf(4000.0, SAMPLE_RATE, 6.0, True),
+        filters.shelf(4000.0, SAMPLE_RATE, 7.0, True),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(REDESIGNS))
+@pytest.mark.parametrize("sizes", [[4096], [1], [300, 17]])
+def test_a_redesigned_filter_carries_on_as_the_loop_does(name, sizes):
+    before, after = REDESIGNS[name]
+    x = noise(8192)
+    first, _ = reference_dsp.biquad(x[:4096], *before, reference_dsp.biquad_settled_state(*before, x[0]))
+    state = reference_dsp.biquad_state_after(*after, x[:4096], first)
+    expected, _ = reference_dsp.biquad(x[4096:], *after, state)
+
+    biquad = Biquad(before, x[0])
+    run(biquad, x[:4096], sizes)
+    biquad.set_coefficients(after)
+    out = run(biquad, x[4096:], sizes)
+
+    assert np.max(np.abs(out - expected)) < 1e-7
+
+
+@pytest.mark.parametrize(
+    ("name", "level"),
+    [("highpass 80 to 500 Hz", 0.0), ("lowpass 1 to 3 kHz", 0.4), ("treble +6 to +7 dB", 0.4)],
+)
+def test_a_steady_level_does_not_move_when_the_filter_is_redesigned(name, level):
+    # A high-pass takes the steady level away. The other two leave it as it is.
+    before, after = REDESIGNS[name]
+    biquad = Biquad(before, 0.4)
+    biquad.process(np.full(1024, 0.4))
+    biquad.set_coefficients(after)
+    assert biquad.process(np.full(4096, 0.4)) == pytest.approx(level, abs=1e-7)
+
+
 def test_filter_accepts_single_precision_and_empty_buffers():
     biquad = Biquad(filters.lowpass(1000.0, SAMPLE_RATE), 0.0)
     assert len(biquad.process(np.zeros(0, dtype=np.float32))) == 0
@@ -263,6 +309,24 @@ def test_filters_are_designed_again_when_the_sample_rate_changes(monkeypatch):
     chain.process(block)
 
     assert designs == [(120.0, 48000), (120.0, 44100)]
+
+
+def test_moving_the_bass_slider_does_not_click():
+    chain = EffectsChain(SAMPLE_RATE)
+    chain.reset()
+    freq, amplitude, loudest_db = 50.0, 0.05, 12
+    t = np.arange(loudest_db * 1024) / SAMPLE_RATE
+    x = (amplitude * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+
+    blocks = []
+    for i in range(loudest_db):
+        chain.set_bass(i + 1)  # one step of the slider per buffer
+        blocks.append(chain.process(x[i * 1024 : (i + 1) * 1024]))
+    out = np.concatenate(blocks)
+
+    # The largest step of the note itself, at its loudest. A click is many times that.
+    largest = amplitude * 10 ** (loudest_db / 20) * 2 * np.pi * freq / SAMPLE_RATE
+    assert np.max(np.abs(np.diff(out))) < 2 * largest
 
 
 def test_a_filter_that_is_switched_off_starts_afresh_when_switched_on_again():

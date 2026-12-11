@@ -324,6 +324,19 @@ def test_expander_with_a_threshold_of_zero_changes_nothing():
     assert change_db(settings, 300.0, 0.002) == pytest.approx(0.0, abs=0.01)
 
 
+def test_expander_stays_closed_without_overflowing_in_a_long_silence():
+    chain = make_processor(**EXPANDER).effects
+    # What the detector has decayed to after more than half a minute of silence.
+    chain.expander_level = 1e-315
+    chain.expander_gain_db = -80.0
+
+    with np.errstate(over="raise", divide="raise", invalid="raise"):
+        out = chain.apply_expander(np.zeros(1024, dtype=np.float32))
+
+    assert not out.any()
+    assert chain.expander_gain_db == pytest.approx(-80.0)
+
+
 @pytest.mark.parametrize("amplitude", [0.1, 0.025])
 def test_expander_adds_little_distortion_to_a_low_note(amplitude):
     # Above the threshold there is none. Below it the detector sags between the peaks of

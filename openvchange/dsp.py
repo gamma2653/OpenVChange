@@ -84,6 +84,12 @@ def write_line(line: npt.NDArray[np.float32], position: int, data: npt.NDArray[n
 # gate takes the same time to open however long it has been closed.
 EXPANDER_FLOOR_DB = -80.0
 
+# A detected level at or below this is silence, which closes the gate fully. In a long
+# silence the detector decays towards zero without reaching it, and dividing by a level
+# that small would overflow. At the lowest threshold and ratio the controls offer, the
+# gate reaches its floor at this level anyway.
+EXPANDER_SILENCE = 1e-10
+
 
 class EffectsChain:
     """The effects, in the order the signal passes through them.
@@ -360,7 +366,7 @@ class EffectsChain:
         # closes the gate fully, and a threshold of zero leaves nothing below it.
         target_db = np.full(len(samples), EXPANDER_FLOOR_DB)
         target_db[level >= threshold] = 0.0
-        below = (level < threshold) & (level > 0)
+        below = (level < threshold) & (level > EXPANDER_SILENCE)
         db_below = 20 * np.log10(threshold / level[below])
         target_db[below] = np.maximum(-db_below * (ratio - 1), EXPANDER_FLOOR_DB)
 
