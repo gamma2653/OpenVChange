@@ -7,6 +7,7 @@ import sys
 import textwrap
 
 import pytest
+from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QMessageBox
 
 from openvchange import __main__ as app_main
@@ -87,6 +88,25 @@ def test_a_lock_file_that_names_no_process_is_taken_over(lock_path, held, conten
 
     take(lock_path, held)
 
+    assert instance.holder(lock_path) == os.getpid()
+
+
+def test_a_lock_file_naming_a_running_process_that_no_copy_holds_is_taken_over(lock_path, tmp_path, held):
+    # After a restart on Windows, the number a crashed copy wrote may belong to a running
+    # process of the same program again, and Qt cannot tell. Here that process is this one:
+    # Qt writes a real lock file for it, and the copy at lock_path is held by nobody.
+    model_path = tmp_path / "model.lock"
+    model = QLockFile(str(model_path))
+    assert model.tryLock(0)
+    content = model_path.read_bytes()
+    model.unlock()
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_bytes(content)
+    assert instance.holder(lock_path) == os.getpid()
+
+    lock = take(lock_path, held)
+
+    assert lock.held
     assert instance.holder(lock_path) == os.getpid()
 
 

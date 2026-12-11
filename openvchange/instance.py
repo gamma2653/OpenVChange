@@ -7,10 +7,13 @@ devices. The first copy holds a lock file beside settings.json for as long as it
 second copy that finds it held says so and quits.
 
 A copy that crashed, or a PC that lost power, leaves the file behind. It is not in the
-way: QLockFile writes the process, the program and the boot into it, and takes over a file
-whose process is gone, is another program, or was written before the last restart. A file
-that names no process at all (left empty by a power cut) is removed here, which fails while
-a running copy holds it open.
+way. QLockFile writes the process and the program into it, and takes over a file whose
+process is gone or is another program. It never takes over a file that names no process
+(left empty by a power cut). And on Windows, where it cannot tell that the PC restarted,
+it never takes over a file whose process number was given to another process of the same
+program after the restart (python.exe, run from source). So whenever Qt refuses, the file
+is removed here. That fails while a running copy holds the file open, so only one left
+behind goes.
 """
 
 from __future__ import annotations
@@ -95,11 +98,14 @@ class InstanceLock:
             if lock.error() != QLockFile.LockError.LockFailedError:
                 raise LockError(f"{self.path} could not be written")
             pid = holder(self.path)
-            # QLockFile never takes over a file that names no process. Removing it fails
-            # while a running copy holds it open, so only a leftover one goes.
-            if pid is not None or not lock.removeStaleLockFile() or not lock.tryLock(0):
+            # Qt may refuse a file that no copy holds: one that names no process, or, on
+            # Windows, one whose process number was reused after a restart. Removing it
+            # fails while a running copy holds it open (its share mode on Windows, its flock
+            # elsewhere), so only a leftover one goes.
+            if not lock.removeStaleLockFile() or not lock.tryLock(0):
                 raise AlreadyRunning(pid)
-            logger.info("Removed a lock file that named no process: %s", self.path)
+            named = f"process {pid}" if pid is not None else "no process"
+            logger.info("Removed a lock file that no running copy held (it named %s): %s", named, self.path)
         self._lock = lock
 
     def release(self) -> None:
