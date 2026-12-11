@@ -258,6 +258,35 @@ def test_an_unhandled_exception_in_another_thread_is_logged(tmp_path, errors):
     assert [str(error) for error in errors.printed] == ["from a thread"]
 
 
+def test_an_exception_handed_over_in_another_thread_is_logged_not_reported(tmp_path, errors):
+    # An audio callback's error reaches sys.excepthook in PortAudio's thread, where the
+    # window must not be touched.
+    path = logs.start(tmp_path / "openvchange.log")
+    reported = []
+    errors.report = reported.append
+
+    thread = threading.Thread(target=raise_unhandled, args=(ValueError("from the audio thread"),))
+    thread.start()
+    thread.join()
+
+    text = path.read_text(encoding="utf-8")
+    assert "Unhandled exception" in text
+    assert "ValueError: from the audio thread" in text
+    assert reported == []
+    assert [str(error) for error in errors.printed] == ["from the audio thread"]
+
+
+def test_installing_again_keeps_the_hooks_that_were_there_before(errors):
+    errors.install()
+
+    raise_unhandled(ValueError("once"))
+
+    assert [str(error) for error in errors.printed] == ["once"]
+    errors.uninstall()
+    assert sys.excepthook != errors.on_exception
+    assert threading.excepthook != errors.on_thread_exception
+
+
 def test_uninstall_puts_the_previous_hooks_back(errors):
     errors.uninstall()
 

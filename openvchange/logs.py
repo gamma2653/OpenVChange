@@ -127,8 +127,10 @@ class UnhandledErrors:
     Qt hands an exception raised in a slot to sys.excepthook and carries on, so without
     this the packaged app would lose it without a trace. `report`, if set, is then called
     with each exception of the main thread, so that the window can say something went
-    wrong. The hooks that were in place before are still called while there is a console
-    to print to.
+    wrong. sys.excepthook also runs in other threads (an error passed on in an audio
+    callback reaches it in PortAudio's thread), and widgets may only be touched from the
+    main thread, so those are logged and not reported. The hooks that were in place
+    before are still called while there is a console to print to.
     """
 
     def __init__(self) -> None:
@@ -137,10 +139,14 @@ class UnhandledErrors:
         self._previous_thread: Callable[..., object] | None = None
 
     def install(self) -> None:
-        self._previous = sys.excepthook
-        self._previous_thread = threading.excepthook
-        sys.excepthook = self.on_exception
-        threading.excepthook = self.on_thread_exception
+        """Put these hooks in place. Installing again keeps the hooks that were there before."""
+        # A hook of this instance kept as the previous one would call itself without end.
+        if sys.excepthook != self.on_exception:
+            self._previous = sys.excepthook
+            sys.excepthook = self.on_exception
+        if threading.excepthook != self.on_thread_exception:
+            self._previous_thread = threading.excepthook
+            threading.excepthook = self.on_thread_exception
 
     def uninstall(self) -> None:
         """Put back the hooks that were there before, if nothing replaced these since."""
@@ -152,7 +158,8 @@ class UnhandledErrors:
     def on_exception(self, kind, error, trace) -> None:
         if not issubclass(kind, KeyboardInterrupt):
             logger.critical("Unhandled exception", exc_info=(kind, error, trace))
-            if self.report is not None and error is not None:
+            on_main_thread = threading.current_thread() is threading.main_thread()
+            if self.report is not None and error is not None and on_main_thread:
                 try:
                     self.report(error)
                 except Exception:

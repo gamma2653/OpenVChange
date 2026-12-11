@@ -142,7 +142,7 @@ OpenVChange writes what happens while it runs to `openvchange.log`, beside `sett
 - a device that stops responding, and each attempt to reconnect;
 - devices plugged in or removed;
 - every message of the status line;
-- the details of any error, including an error nothing else caught. Such an error is also named in the status line, with where the log is.
+- the details of any error, including an error nothing else caught. When such an error happens in the window itself, it is also named in the status line, with where the log is.
 
 It holds no audio. When something goes wrong, this is the file to read, or to attach to a bug report. Read it before you share it: it names your devices, routes, and preset files.
 
@@ -150,9 +150,9 @@ It holds no audio. When something goes wrong, this is the file to read, or to at
 
 The log is kept small. Once it reaches about 1 MB, it is renamed `openvchange.log.1`, and an earlier `.1` becomes `.2`. At most three files, about 3 MB, are kept.
 
-If the folder cannot be written, the app runs without a log: the button is greyed out, and its tooltip says why. If another program has the file open, so that it cannot be renamed, the app keeps writing to it and tries again later.
+If the folder cannot be written, the app runs without a log: the button is greyed out, and its tooltip says why. If another program has the file open, so that it cannot be renamed, the app keeps writing to it and tries again later, so until then the file can grow past 1 MB.
 
-Run from source with `poetry run openvchange`, the app writes the same log, and errors are also printed in the console.
+Run from source with `poetry run openvchange`, the app writes the same log, and errors nothing caught are also printed in the console. Other warnings and errors go only to the log.
 
 ## Building a Standalone Executable
 
