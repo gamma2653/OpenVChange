@@ -242,6 +242,7 @@ def test_portaudio_that_cannot_be_started_at_launch_still_opens_the_window_and_s
     assert combo_items(w.route.output.device) == []
     assert w.status_label.text() == NO_PORTAUDIO
 
+    w.status_label.setText("Status: Stopped")  # so that Start has to give the reason itself
     w.on_start()
 
     assert not w.audio_processor.running
