@@ -132,6 +132,8 @@ Or after installation:
 openvchange
 ```
 
+OpenVChange uses Qt's Fusion look. Options it does not know are Qt's own and are passed on to Qt, so `openvchange -style windows` (or the `QT_STYLE_OVERRIDE` environment variable) picks another look Qt has. A style Qt does not have keeps Fusion. `openvchange --help` lists OpenVChange's own options.
+
 ### Controls
 
 1. **Set up the routes.** On the tab of a route, choose its input and its output. Press **Refresh** if a device is missing. **Add Route** adds another tab; the cross on a tab removes its route.
@@ -163,6 +165,8 @@ OpenVChange writes what happens while it runs to `openvchange.log`, beside `sett
 - devices plugged in or removed;
 - every message of the status line;
 - the details of any error, including an error nothing else caught. When such an error happens in the window itself, it is also named in the status line, with where the log is.
+
+If the window cannot be opened at all, OpenVChange says so in a message box (`OpenVChange could not start: ...`), names the log file that holds the details, and closes. Started from a console, it also prints the message there; without a display (Qt's `offscreen` or `minimal` platform) it only prints it.
 
 It holds no audio. When something goes wrong, this is the file to read, or to attach to a bug report. Read it before you share it: it names your devices, routes, and preset files.
 
