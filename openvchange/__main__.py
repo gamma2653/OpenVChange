@@ -373,6 +373,34 @@ class MainWindow(QMainWindow):
                 return self.route_label(index)
         return None
 
+    def shortcut_kept_by(self, text, asking):
+        """Which other route keeps this saved shortcut for the next start (`kept_shortcut`), by name, or None.
+
+        The same text, or text Qt reads as the same keys.
+        """
+        wanted = QKeySequence.fromString(text, QKeySequence.SequenceFormat.PortableText)
+        for index, panel in enumerate(self.routes):
+            if panel is asking or not panel.kept_shortcut:
+                continue
+            kept = QKeySequence.fromString(panel.kept_shortcut, QKeySequence.SequenceFormat.PortableText)
+            if panel.kept_shortcut == text or (not wanted.isEmpty() and kept == wanted):
+                return self.route_label(index)
+        return None
+
+    def shortcut_to_save(self, index):
+        """The shortcut saved for a route: the one in use, else one kept from the saved settings.
+
+        A kept one that another route has come to use since is left out: both would ask for
+        it at the next start, and the route that took it while the app ran would lose it.
+        """
+        panel = self.routes[index]
+        text = panel.saved_shortcut()
+        if text and panel.hotkey.sequence.isEmpty():
+            kept = QKeySequence.fromString(text, QKeySequence.SequenceFormat.PortableText)
+            if not kept.isEmpty() and self.shortcut_owner(kept, panel) is not None:
+                return ""
+        return text
+
     # --- devices -------------------------------------------------------------------
 
     def devices(self):
@@ -1390,14 +1418,18 @@ class MainWindow(QMainWindow):
                         raise HotkeyError("it is not a shortcut this version knows")
                     panel.set_shortcut(wanted)
                 except HotkeyError as e:
-                    if wanted.isEmpty() or self.shortcut_owner(wanted, panel) is None:
+                    user = None if wanted.isEmpty() else self.shortcut_owner(wanted, panel)
+                    keeper = self.shortcut_kept_by(shortcut, panel)
+                    if user is None and keeper is None:
                         # Another application holds it, or a newer version wrote it: neither
                         # need last, and the save at close would lose it for good. One that
-                        # another route uses is not kept: it would clash at every start.
+                        # another route uses or keeps is not kept: it would clash at every start.
                         panel.keep_shortcut(shortcut)
                         notes.append(
                             f"the shortcut {shortcut}{of_route} is kept for the next start, but cannot be used now: {e}"
                         )
+                    elif user is None:
+                        notes.append(f"the shortcut {shortcut}{of_route} cannot be used: {keeper} already keeps it")
                     else:
                         notes.append(f"the shortcut {shortcut}{of_route} cannot be used: {e}")
         self.name_routes()
@@ -1446,7 +1478,7 @@ class MainWindow(QMainWindow):
                     "output_device": chosen["output"][0],
                     "output_channel": chosen["output"][1],
                     # One kept from the saved settings, which could not be used, is saved again.
-                    "shortcut": panel.saved_shortcut(),
+                    "shortcut": self.shortcut_to_save(index),
                     "muted": panel.mute_checkbox.isChecked(),
                     "preset": panel.get_preset(),
                 }

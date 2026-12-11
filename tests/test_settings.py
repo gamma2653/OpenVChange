@@ -476,12 +476,13 @@ def test_closing_twice_saves_once(qapp, settings_path):
 
 def test_settings_are_saved_when_windows_ends_the_session(qapp, settings_path):
     w = MainWindow()
+    w.show()
     w.route.gain_slider.setValue(6)
 
     w.on_session_ending(None)
 
     assert json.loads(settings_path.read_text())["preset"]["gain"] == 6
-    assert w.isVisible() == w.isVisible()  # the window is left as it was
+    assert w.isVisible()  # the window stays open: the user may still cancel
     assert not w.closed
     w.close()
 
@@ -756,6 +757,39 @@ def test_a_saved_shortcut_that_another_route_has_is_not_kept(qapp, settings_path
     w.close()
 
     assert [route["shortcut"] for route in json.loads(settings_path.read_text())["routes"]] == ["Ctrl+Alt+1", ""]
+
+
+def test_a_saved_shortcut_that_another_route_keeps_is_not_kept_twice(qapp, settings_path, fake_hotkeys):
+    # Kept for both, it would clash at every start, and both would keep it again.
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"routes": [{"shortcut": "Ctrl+Alt+2"}, {"shortcut": "Ctrl+Alt+2"}]}))
+    fake_hotkeys.taken = {(MOD_CONTROL | MOD_ALT, ord("2"))}
+
+    w = MainWindow()
+
+    assert w.status_label.text() == (
+        "Status: Stopped (the shortcut Ctrl+Alt+2 of route 1 is kept for the next start, "
+        "but cannot be used now: another application already uses it; "
+        "the shortcut Ctrl+Alt+2 of route 2 cannot be used: route 1 already keeps it)"
+    )
+    assert w.routes[0].kept_shortcut == "Ctrl+Alt+2"
+    assert w.routes[1].kept_shortcut == ""
+    assert not w.routes[1].remove_shortcut_button.isEnabled()
+    w.close()
+
+    assert [route["shortcut"] for route in json.loads(settings_path.read_text())["routes"]] == ["Ctrl+Alt+2", ""]
+
+
+def test_a_kept_shortcut_that_another_route_takes_is_not_saved_again(qapp, settings_path, fake_hotkeys):
+    w = taken_at_launch(settings_path, fake_hotkeys)
+    w.add_route()
+    fake_hotkeys.taken = set()  # the other application let it go
+
+    w.routes[1].set_shortcut(keys("Ctrl+Alt+2"))
+    w.close()
+
+    # Saved for both, route 1 would take it back at the next start.
+    assert [route["shortcut"] for route in json.loads(settings_path.read_text())["routes"]] == ["", "Ctrl+Alt+2"]
 
 
 @pytest.mark.parametrize(
