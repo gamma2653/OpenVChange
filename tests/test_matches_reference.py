@@ -191,6 +191,37 @@ def test_pitch_shift_matches_reference_when_the_setting_changes():
         assert chain.pitch_read_pos == state.read_pos
 
 
+def test_a_pitch_shift_used_again_matches_the_reference_from_freshly_placed_voices():
+    chain = EffectsChain(SAMPLE_RATE)
+    chain.set_pitch(5.0)
+    chain.reset()
+    state = reference_dsp.PitchState()
+    x = noise(40_000)
+    shifted, idle, again = x[:10_000], x[10_000:19_001], x[19_001:]
+
+    assert_same_audio(chain.apply_pitch_shift(shifted), reference_dsp.pitch_shift(shifted, 5.0, state))
+
+    # Left alone for longer than the line: passed on untouched, and still written into it.
+    chain.set_pitch(0.0)
+    assert np.array_equal(chain.apply_pitch_shift(idle), idle)
+    for sample in idle:
+        state.buffer[state.write_pos] = sample
+        state.write_pos = (state.write_pos + 1) % state.buffer_size
+
+    # Used again, every voice starts half the line behind the newest sample, as after a reset.
+    behind = float((state.write_pos - state.buffer_size // 2) % state.buffer_size)
+    state.read_pos = [behind] * state.voices
+    state.fade_pos = [i / state.voices for i in range(state.voices)]
+    chain.set_pitch(-4.0)
+    for start in range(0, len(again), 1024):
+        block = again[start : start + 1024]
+        assert_same_audio(chain.apply_pitch_shift(block), reference_dsp.pitch_shift(block, -4.0, state))
+        assert chain.pitch_write_pos == state.write_pos
+        assert chain.pitch_read_pos == state.read_pos
+        assert chain.pitch_fade_pos == state.fade_pos
+        assert np.array_equal(chain.pitch_buffer, state.buffer)
+
+
 # --- dynamics ------------------------------------------------------------------
 
 
