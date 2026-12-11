@@ -98,7 +98,7 @@ class MainWindow(QMainWindow):
         self.reconnect_attempts = 0
         self.reconnect_wanted = []  # per route, the device, channel and name on each side
         self.reconnect_notes = []  # why the last attempt could not start, every device being back
-        self.lost_devices = ""
+        self.wait_cause = ""  # what the wait is for, as messages say it: "<devices> stopped responding"
 
         # Windows says when devices are plugged in or removed. While audio runs the lists
         # cannot be brought up to date, so that waits for Stop.
@@ -845,7 +845,10 @@ class MainWindow(QMainWindow):
 
     def on_stream_lost(self, devices):
         """A device stopped responding while audio ran: stop, and start again once it is back."""
-        self.wait_for_devices(devices, f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up")
+        self.wait_for_devices(
+            f"{devices} stopped responding",
+            f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up",
+        )
 
     def update_restart_buttons(self):
         """Restart Route is for a route whose audio runs."""
@@ -876,9 +879,9 @@ class MainWindow(QMainWindow):
         try:
             interrupted = processor.restart_route(panel.route, buffer_size, voices)
         except AudioStartError as e:
-            devices = " and ".join(dict.fromkeys(picker.device.currentText() for picker in (panel.input, panel.output)))
             self.wait_for_devices(
-                devices, f"Status: Could not restart {label}: {e}. Trying to start again; press Stop to give up"
+                f"{label} could not be restarted",
+                f"Status: Could not restart {label}: {e}. Trying to start again; press Stop to give up",
             )
             return
         panel.reset_level_meters()
@@ -890,11 +893,12 @@ class MainWindow(QMainWindow):
             status += f" ({' and '.join(paused)} {verb} a device with it and paused for a moment)"
         self.status_label.setText(status)
 
-    def wait_for_devices(self, devices, status):
+    def wait_for_devices(self, cause, status):
         """Stop the streams, and start again once every route has its own devices back.
 
         Until then the controls stay locked, as while running, and Stop gives up waiting.
-        `devices` names what is waited for in the messages that follow; `status` is said now.
+        `cause` says what happened in the messages that follow ("Running again after <cause>"),
+        such as "<devices> stopped responding"; `status` is said now.
         """
         self.stream_watch.stop()
         self.audio_processor.stop()
@@ -908,7 +912,7 @@ class MainWindow(QMainWindow):
             }
             for panel in self.routes
         ]
-        self.lost_devices = devices
+        self.wait_cause = cause
         self.reconnect_attempts = 0
         self.reconnect_notes = []
         self.devices_changed = False  # every attempt looks for devices again
@@ -948,18 +952,17 @@ class MainWindow(QMainWindow):
             else:
                 self.reconnect_timer.stop()
                 self.reconnect_notes = []
-                self.show_running(f"Status: Running again after {self.lost_devices} stopped responding")
+                self.show_running(f"Status: Running again after {self.wait_cause}")
                 return
 
         # Stop names a missing device by looking again; only a failed start is kept for it.
         self.reconnect_notes = [] if missing else notes
         if self.reconnect_attempts >= RECONNECT_ATTEMPTS:
             seconds = RECONNECT_ATTEMPTS * RECONNECT_MS // 1000
-            lost = self.lost_devices
+            cause = self.wait_cause
             self.stop_audio()
             self.status_label.setText(
-                f"Status: Stopped: could not reconnect within {seconds} seconds after {lost} stopped responding "
-                f"({'; '.join(notes)})"
+                f"Status: Stopped: could not reconnect within {seconds} seconds after {cause} ({'; '.join(notes)})"
             )
         elif self.scan_problem is not None:
             self.status_label.setText(

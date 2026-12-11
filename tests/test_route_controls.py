@@ -429,6 +429,8 @@ def test_a_restart_that_cannot_open_a_device_waits_for_it_and_starts_again(windo
     assert window.audio_processor.running
     assert not window.reconnect_timer.isActive()
     assert window.route.restart_button.isEnabled()
+    # Nothing stopped responding: the restart failed, and that is what is said.
+    assert window.status_label.text() == "Status: Running again after route 1 could not be restarted"
 
 
 def test_restart_does_nothing_while_audio_is_stopped(window):
