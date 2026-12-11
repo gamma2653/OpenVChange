@@ -233,6 +233,8 @@ class MainWindow(QMainWindow):
         panel.show_all_toggled.connect(self.on_show_all_toggled)
         panel.refresh_requested.connect(self.on_refresh_devices)
         panel.open_log_requested.connect(self.on_open_log_folder)
+        panel.muted_changed.connect(self.on_route_muted)
+        panel.restart_requested.connect(self.on_restart_requested)
         panel.show_log(self.log_path, self.log_problem)
         panel.shortcut_owner = self.shortcut_owner_for(panel)
         panel.populate_devices(self.devices(), self.show_all_devices)
@@ -271,8 +273,11 @@ class MainWindow(QMainWindow):
     def name_routes(self):
         """Name or number the tabs, and let only a route that is not the last be closed."""
         for index, panel in enumerate(self.routes):
+            title = self.route_title(index)
+            if panel.mute_checkbox.isChecked():
+                title += " (muted)"
             # A single & would mark a keyboard shortcut on the tab, not show itself.
-            self.tabs.setTabText(index, self.route_title(index).replace("&", "&&"))
+            self.tabs.setTabText(index, title.replace("&", "&&"))
             self.tabs.setTabToolTip(index, "Double-click to rename this route")
             for side in (QTabBar.ButtonPosition.RightSide, QTabBar.ButtonPosition.LeftSide):
                 button = self.tabs.tabBar().tabButton(index, side)
@@ -311,6 +316,10 @@ class MainWindow(QMainWindow):
 
     def on_route_shown(self, index):
         self.show_matching_builtin_preset()
+
+    def on_route_muted(self, muted):
+        """A route was muted or unmuted: its tab says so."""
+        self.name_routes()
 
     def shortcut_owner_for(self, panel):
         """What a panel calls to learn which other route uses a shortcut.
@@ -769,6 +778,7 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.set_locked(True)
+        self.update_restart_buttons()
         for panel in self.routes:
             panel.show_dropouts(0)
         self.status_label.setText(status)
@@ -821,6 +831,7 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.set_locked(False)
+        self.update_restart_buttons()
         for panel in self.routes:
             panel.apply_stream_settings()
             panel.reset_level_meters()
@@ -833,9 +844,57 @@ class MainWindow(QMainWindow):
         self.audio_processor.check_streams()
 
     def on_stream_lost(self, devices):
-        """A device stopped responding while audio ran: stop, and start again once it is back.
+        """A device stopped responding while audio ran: stop, and start again once it is back."""
+        self.wait_for_devices(devices, f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up")
+
+    def update_restart_buttons(self):
+        """Restart Route is for a route whose audio runs."""
+        running = self.audio_processor.running
+        for panel in self.routes:
+            panel.restart_button.setEnabled(running)
+
+    def on_restart_requested(self):
+        """Restart Route was pressed on the tab of a route."""
+        panel = self.sender()
+        if panel in self.routes:
+            self.restart_route(self.routes.index(panel))
+
+    def restart_route(self, index):
+        """Start one route again while the others play on, and say which others paused with it.
+
+        Its devices are opened again and its effects start clean, with the buffer size and
+        pitch voices its controls show. A route that shares a device with it pauses for a
+        moment. If a device cannot be opened again, every stream has stopped, and the window
+        waits for the devices as after one that stopped responding.
+        """
+        processor = self.audio_processor
+        if not processor.running or processor.failed:
+            return  # nothing runs, or a failure is about to be reported
+        panel = self.routes[index]
+        label = self.route_label(index)
+        buffer_size, voices = panel.stream_settings()
+        try:
+            interrupted = processor.restart_route(panel.route, buffer_size, voices)
+        except AudioStartError as e:
+            devices = " and ".join(dict.fromkeys(picker.device.currentText() for picker in (panel.input, panel.output)))
+            self.wait_for_devices(
+                devices, f"Status: Could not restart {label}: {e}. Trying to start again; press Stop to give up"
+            )
+            return
+        panel.reset_level_meters()
+        panel.show_dropouts(0)
+        status = f"Status: Restarted {label}"
+        paused = [self.route_label(i) for i, other in enumerate(self.routes) if other.route in interrupted]
+        if paused:
+            verb = "shares" if len(paused) == 1 else "share"
+            status += f" ({' and '.join(paused)} {verb} a device with it and paused for a moment)"
+        self.status_label.setText(status)
+
+    def wait_for_devices(self, devices, status):
+        """Stop the streams, and start again once every route has its own devices back.
 
         Until then the controls stay locked, as while running, and Stop gives up waiting.
+        `devices` names what is waited for in the messages that follow; `status` is said now.
         """
         self.stream_watch.stop()
         self.audio_processor.stop()
@@ -854,7 +913,8 @@ class MainWindow(QMainWindow):
         self.reconnect_notes = []
         self.devices_changed = False  # every attempt looks for devices again
         self.reconnect_timer.start()
-        self.status_label.setText(f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up")
+        self.update_restart_buttons()
+        self.status_label.setText(status)
 
     def try_reconnect(self, counted=True):
         """Look for the devices again, and start once every route has its own devices back.
@@ -1043,6 +1103,7 @@ class MainWindow(QMainWindow):
             of_route = f" of {label}" if several else ""
             notes += [f"{label}: {note}" if several else note for note in route_notes]
             panel.apply_preset(values)
+            panel.mute_checkbox.setChecked(route["muted"])  # true or false: settings.routes() checked it
             for side, picker in (("input", panel.input), ("output", panel.output)):
                 identity, channel = route[f"{side}_device"], route[f"{side}_channel"]
                 if picker.restore(identity, channel):
@@ -1098,6 +1159,7 @@ class MainWindow(QMainWindow):
                     "output_device": chosen["output"][0],
                     "output_channel": chosen["output"][1],
                     "shortcut": panel.hotkey.sequence.toString(QKeySequence.SequenceFormat.PortableText),
+                    "muted": panel.mute_checkbox.isChecked(),
                     "preset": panel.get_preset(),
                 }
             )

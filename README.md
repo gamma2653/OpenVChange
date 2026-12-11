@@ -48,6 +48,8 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - The preset list and the preset buttons act on the route whose tab is shown
 - Double-click the tab of a route to give it a name, such as *Discord* or *Headphones*. The tab and the messages about that route use it. Leave the name empty to go back to the number. Names can be changed at any time, also while audio is running
 - Routes cannot be added, removed, or rewired while audio is running
+- **Mute**, under the meters of a route, silences that route alone. Nothing of it is played, while its input meter still shows what comes in and the other routes play on. Its effects keep running, so unmuting picks up at once. The tab of a muted route says *(muted)*. Mute can be switched at any time, also while audio is running, and is remembered between launches. It is not part of a preset
+- **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a new buffer size or number of pitch voices for it takes effect. One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), all audio stops and the app waits for the device as it does for one that stops responding (see [Devices](#devices)); **Stop** gives up waiting
 
 ### Devices
 
@@ -67,7 +69,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - **Enable Effects** switches the whole chain of a route off and passes its input through untouched
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**, and turn it off there with **Remove**; each route can have one. Windows only
 - A shortcut with Shift and a digit, such as Ctrl+Shift+1, is recorded as that digit, whatever symbol the keyboard types with Shift
-- The routes, with their names, devices, settings, and shortcuts, are remembered between launches
+- The routes, with their names, devices, settings, shortcuts, and whether they are muted, are remembered between launches
 - Problems are shown in the status line: a device that could not be opened or that stopped while running, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
 - **Open Log Folder**, at the foot of **Advanced Settings**, opens the folder of the log, where everything the status line said is kept with more detail. See [The log](#the-log)
 
@@ -122,7 +124,7 @@ openvchange
 3. **Start.** Watch the meters. If the red light on the input meter comes on, turn the microphone down. If the one on the output meter comes on, turn the gain down.
 4. **Stop** ends processing. **Reset to Defaults** returns every setting of the route shown to neutral.
 
-Settings can be changed while audio is running, with two exceptions. The buffer size and the number of pitch voices, both under **Advanced Settings**, take effect at the next start. Both belong to a route; a device that two routes use with different buffer sizes is opened with the larger one.
+Settings can be changed while audio is running, with two exceptions. The buffer size and the number of pitch voices, both under **Advanced Settings**, take effect at the next start, or when the route is restarted with **Restart Route**. Both belong to a route; a device that two routes use with different buffer sizes is opened with the larger one.
 
 ### Delay through the app
 
