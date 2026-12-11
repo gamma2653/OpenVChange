@@ -85,6 +85,7 @@ A **scene** is a whole setup kept under a name: every route, with its name, its 
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**, and turn it off there with **Remove**; each route can have one. Windows only
 - A shortcut with Shift and a digit, such as Ctrl+Shift+1, is recorded as that digit, whatever symbol the keyboard types with Shift
 - The routes, with their names, devices, settings, shortcuts, and whether they are muted, are remembered between launches
+- A remembered shortcut that cannot be used when the app starts (another application has it) is named in the status line and kept: it is tried again at the next start, until you set another one or press **Remove**
 - Problems are shown in the status line: a device that could not be opened or that stopped while running, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
 - **Open Log Folder**, at the foot of **Advanced Settings**, opens the folder of the log, where everything the status line said is kept with more detail. See [The log](#the-log)
 
@@ -150,6 +151,8 @@ A single route runs both of its devices as one stream. More routes run each devi
 ### Where settings are kept
 
 In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`. Deleting the file returns the app to its defaults. If the file cannot be used (for example after a mistake while editing it by hand), the status line says what is wrong and in which route (such as `the "shortcut" of route 2 is not text`), and the app starts with its defaults and renames the file `settings.json.bad` (replacing an earlier one), so it is not lost when the window closes. To use it again, close the app first, then mend it and rename it back: closing the window saves the settings in use as `settings.json`. If the file cannot be read (another program holds it) or cannot be renamed, the app leaves it as it is and does not save its settings when the window closes, so the file is not written over.
+
+The settings are saved when the window closes, and also when Windows signs out or shuts down while the app is open.
 
 Your presets are in the `Presets` folder beside it, `%APPDATA%\OpenVChange\Presets` on Windows, one `.json` file each. Your scenes are in the `Scenes` folder, `%APPDATA%\OpenVChange\Scenes`, one `.json` file each with a `version` number. Deleting `settings.json` leaves both alone.
 

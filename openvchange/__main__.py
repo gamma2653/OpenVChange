@@ -77,6 +77,9 @@ class MainWindow(QMainWindow):
         # place: saving at close would write over it.
         self.save_on_close = True
         self.closed = False
+        # The application whose end-of-session request saves the settings, while the window
+        # listens for it (see the end of __init__).
+        self.session_app = None
         self.setWindowTitle("OpenVChange - Virtual Audio Router")
         self.setMinimumWidth(500)  # the height follows from what is in the window
 
@@ -143,6 +146,12 @@ class MainWindow(QMainWindow):
         if skipped:
             self.report_skipped(skipped, said=self.status_label.text())
         self.reported_skipped = skipped
+
+        # Windows may end the process when it signs out or shuts down before the window gets
+        # its close event, so the settings are saved when it asks first (on_session_ending()).
+        self.session_app = QGuiApplication.instance()
+        if self.session_app is not None:
+            self.session_app.commitDataRequest.connect(self.on_session_ending)
 
     def init_ui(self):
         """Initialize the user interface."""
@@ -1381,7 +1390,16 @@ class MainWindow(QMainWindow):
                         raise HotkeyError("it is not a shortcut this version knows")
                     panel.set_shortcut(wanted)
                 except HotkeyError as e:
-                    notes.append(f"the shortcut {shortcut}{of_route} cannot be used: {e}")
+                    if wanted.isEmpty() or self.shortcut_owner(wanted, panel) is None:
+                        # Another application holds it, or a newer version wrote it: neither
+                        # need last, and the save at close would lose it for good. One that
+                        # another route uses is not kept: it would clash at every start.
+                        panel.keep_shortcut(shortcut)
+                        notes.append(
+                            f"the shortcut {shortcut}{of_route} is kept for the next start, but cannot be used now: {e}"
+                        )
+                    else:
+                        notes.append(f"the shortcut {shortcut}{of_route} cannot be used: {e}")
         self.name_routes()
         if missing and self.scan_problem is None:
             # While PortAudio could not be started nothing was looked for, so "not found" would
@@ -1427,7 +1445,8 @@ class MainWindow(QMainWindow):
                     "input_channel": chosen["input"][1],
                     "output_device": chosen["output"][0],
                     "output_channel": chosen["output"][1],
-                    "shortcut": panel.hotkey.sequence.toString(QKeySequence.SequenceFormat.PortableText),
+                    # One kept from the saved settings, which could not be used, is saved again.
+                    "shortcut": panel.saved_shortcut(),
                     "muted": panel.mute_checkbox.isChecked(),
                     "preset": panel.get_preset(),
                 }
@@ -1452,6 +1471,21 @@ class MainWindow(QMainWindow):
             # Closing must not fail because of this, and there is nobody left to tell.
             logger.warning("Could not save settings to %s: %s", self.settings_path, e)
 
+    def on_session_ending(self, _manager):
+        """Save the settings now: Windows is about to sign out or shut down.
+
+        Qt asks for this (`commitDataRequest`) while Windows asks whether the session may
+        end. Once it has ended, Qt only posts the quit that would close the window, and
+        Windows may stop the process before that is handled, so the save at close may never
+        come. The window stays open, since the user may still cancel, and saves again at close.
+        """
+        if self.closed:
+            return
+        if self.save_on_close:
+            self.save_settings()
+        else:
+            logger.warning("Not saving settings over %s, which could not be restored", self.settings_path)
+
     def closeEvent(self, event):
         """Handle window close event."""
         if not self.closed:
@@ -1460,6 +1494,9 @@ class MainWindow(QMainWindow):
                 self.save_settings()
             else:
                 logger.warning("Not saving settings over %s, which could not be restored", self.settings_path)
+        if self.session_app is not None:
+            self.session_app.commitDataRequest.disconnect(self.on_session_ending)
+            self.session_app = None
         self.stream_watch.stop()
         self.reconnect_timer.stop()
         self.device_watch.close()

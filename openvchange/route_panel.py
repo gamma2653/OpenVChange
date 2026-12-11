@@ -167,6 +167,11 @@ class RoutePanel(QWidget):
         # Set by the window: who else uses a shortcut, so that two routes do not fight
         # over one.
         self.shortcut_owner: Callable[[QKeySequence], str | None] = lambda sequence: None
+        # A shortcut from the saved settings that could not be used at launch (another
+        # application held it, or this version cannot read it), as the file wrote it, or ""
+        # for none. The window saves it again (`saved_shortcut()`), so it is tried at the
+        # next start, until this route's shortcut is set or removed (`keep_shortcut()`).
+        self.kept_shortcut = ""
 
         self.init_ui()
         self.hotkey.pressed.connect(self.effects_checkbox.toggle)
@@ -983,13 +988,37 @@ class RoutePanel(QWidget):
             self.status.emit(f"Status: {describe_shortcut(wanted)} now switches the effects")
 
     def on_remove_shortcut(self) -> None:
-        """Stop using the shortcut, as emptying the field and leaving it does."""
+        """Stop using the shortcut, as emptying the field and leaving it does.
+
+        While none is in use, it forgets the one kept from the saved settings instead.
+        """
+        if self.hotkey.sequence.isEmpty() and self.kept_shortcut:
+            self.keep_shortcut("")
+            self.status.emit("Status: Shortcut removed")
+            return
         self.hotkey_edit.clear()
         self.on_hotkey_edited()
 
     def update_shortcut_actions(self) -> None:
-        """Remove is for a shortcut that is in use."""
-        self.remove_shortcut_button.setEnabled(self.hotkey.supported and not self.hotkey.sequence.isEmpty())
+        """Remove is for a shortcut that is in use, or one kept from the saved settings."""
+        in_use = not self.hotkey.sequence.isEmpty()
+        self.remove_shortcut_button.setEnabled(self.hotkey.supported and (in_use or bool(self.kept_shortcut)))
+
+    def keep_shortcut(self, text: str) -> None:
+        """Keep a saved shortcut that cannot be used now, as the file wrote it, so it is saved again. "" forgets it."""
+        self.kept_shortcut = text
+        self.hotkey_edit.setToolTip(
+            f"{text} is kept from your saved settings. It could not be used when OpenVChange started, "
+            "and is tried again at the next start. Remove forgets it."
+            if text
+            else ""
+        )
+        self.update_shortcut_actions()
+
+    def saved_shortcut(self) -> str:
+        """The shortcut to save, in Qt's portable form: the one in use, else the one kept, else ""."""
+        in_use = self.hotkey.sequence.toString(QKeySequence.SequenceFormat.PortableText)
+        return in_use or self.kept_shortcut
 
     def set_shortcut(self, sequence: QKeySequence) -> None:
         """Use this shortcut. Raises HotkeyError, also when another route has it."""
@@ -1000,6 +1029,8 @@ class RoutePanel(QWidget):
             self.hotkey.set_sequence(sequence)
         finally:
             self.update_shortcut_actions()
+        # The shortcut chosen now replaces one kept from the saved settings.
+        self.keep_shortcut("")
         self.hotkey_edit.setKeySequence(self.hotkey.sequence)
 
     def close_shortcut(self) -> None:

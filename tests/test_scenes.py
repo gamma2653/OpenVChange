@@ -1,6 +1,8 @@
 """Scenes: a whole setup of routes saved under a name, and loaded from the Scenes menu."""
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QInputDialog, QMessageBox
@@ -65,6 +67,29 @@ def test_a_scene_reads_back_as_it_was_written(tmp_path):
         "preset": {"pitch": -40, "formant_preserve": True},
     }
     assert files(tmp_path) == ["Stream.json"]  # no .part left behind
+
+
+def test_a_scene_is_on_the_disk_before_it_replaces_the_file(tmp_path, monkeypatch):
+    # Otherwise a power cut could leave the move done and the file empty.
+    path = tmp_path / "Stream.json"
+    events = []
+    real_fsync, real_replace = os.fsync, Path.replace
+
+    def fsync(fd):
+        events.append("fsync")
+        real_fsync(fd)
+
+    def replace(self, target):
+        events.append("replace")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(Path, "replace", replace)
+    scenes.write(path, two_routes())
+    monkeypatch.undo()
+
+    assert events == ["fsync", "replace"]
+    assert scenes.read(path, FIELDS) == (two_routes(), [])
 
 
 def test_the_buffer_size_is_left_out_of_a_scene(tmp_path):

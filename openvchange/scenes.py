@@ -19,7 +19,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from openvchange.presets import FORBIDDEN, RESERVED, Field, PresetError, check, decode, describe, reason
+from openvchange.presets import (
+    FORBIDDEN,
+    RESERVED,
+    Field,
+    PresetError,
+    check,
+    decode,
+    describe,
+    reason,
+    write_through,
+)
 from openvchange.settings import is_count, is_text
 
 SCENES_FOLDER = "Scenes"
@@ -190,13 +200,14 @@ def read(path: str | Path, fields: Mapping[str, Field]) -> tuple[Scene, list[str
 def write(path: str | Path, scene: Scene) -> None:
     """Write a scene file. Raises SceneError.
 
-    The file is written under another name and then moved into place, so a failure half
-    way through leaves a scene that was already there intact.
+    The file is written under another name, waited for until it is on the disk, and then
+    moved into place, so a failure half way through, or a power cut, leaves a scene that
+    was already there intact.
     """
     path = Path(path)
     partial = path.with_name(path.name + ".part")
     try:
-        partial.write_text(json.dumps(to_data(scene), indent=2) + "\n", encoding="utf-8")
+        write_through(partial, json.dumps(to_data(scene), indent=2) + "\n")
         partial.replace(path)
     except OSError as e:
         try:

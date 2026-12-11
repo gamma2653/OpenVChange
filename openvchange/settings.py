@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-from openvchange.presets import decode, reason
+from openvchange.presets import decode, reason, write_through
 
 APP_NAME = "OpenVChange"
 FILE_NAME = "settings.json"
@@ -71,14 +71,15 @@ def load(path: str | Path) -> dict:
 def save(path: str | Path, data: dict) -> None:
     """Write the settings, creating the folder if needed.
 
-    The file is written under another name and then moved into place, so a failure half
-    way through leaves the previous settings intact. Raises SettingsError.
+    The file is written under another name, waited for until it is on the disk, and then
+    moved into place, so a failure half way through, or a power cut, leaves the previous
+    settings intact. Raises SettingsError.
     """
     path = Path(path)
     partial = path.with_name(path.name + ".part")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        partial.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        write_through(partial, json.dumps(data, indent=2) + "\n")
         os.replace(partial, path)
     except OSError as e:
         try:

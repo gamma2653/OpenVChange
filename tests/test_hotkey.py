@@ -502,9 +502,13 @@ def test_a_remembered_shortcut_that_is_now_taken_is_mentioned(qapp, settings_pat
     assert w.route.hotkey.sequence.isEmpty()
     assert w.route.gain_slider.value() == 4
     assert w.status_label.text() == (
-        "Status: Stopped (the shortcut Ctrl+Shift+F9 cannot be used: another application already uses it)"
+        "Status: Stopped (the shortcut Ctrl+Shift+F9 is kept for the next start, "
+        "but cannot be used now: another application already uses it)"
     )
     w.close()
+
+    # Not lost by the save at close: it is tried again at the next start.
+    assert json.loads(settings_path.read_text())["effects_shortcut"] == "Ctrl+Shift+F9"
 
 
 def test_the_field_is_disabled_where_shortcuts_are_not_supported(qapp, monkeypatch):
