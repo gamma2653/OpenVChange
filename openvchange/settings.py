@@ -108,8 +108,10 @@ def routes(data: dict) -> list[dict]:
     """The routes in saved settings, checked for their form.
 
     A route is {"name", "input_device", "input_channel", "output_device", "output_channel",
-    "shortcut", "preset"}, where the preset is a JSON object, or absent, whose settings are
-    not checked here.
+    "shortcut", "muted", "preset"}, where the preset is a JSON object, or absent, whose
+    settings are not checked here.
+    "muted" is true or false; a route without it, as in files from before routes could be
+    muted, is not muted.
     The name is text, empty for a route known by its number; files without one give "".
     The shortcut is text (Qt's portable form), or absent or null for none. A device that
     is not text is left to the window, which counts it as not found.
@@ -133,6 +135,7 @@ def routes(data: dict) -> list[dict]:
                 "output_device": data.get("output_device"),
                 "output_channel": None,
                 "shortcut": data.get("effects_shortcut"),
+                "muted": False,
                 "preset": data.get("preset", {}),
             }
         ]
@@ -154,6 +157,8 @@ def routes(data: dict) -> list[dict]:
         for key in ("name", "shortcut"):
             if not is_text(route.get(key)):
                 raise DamagedSettings(f'the file is damaged: the "{key}" of route {number} is not text')
+        if not isinstance(route.get("muted", False), bool):
+            raise DamagedSettings(f'the file is damaged: the "muted" of route {number} is not true or false')
         if not isinstance(route.get("preset", {}), dict):
             raise DamagedSettings(f'the file is damaged: the "preset" of route {number} is not a JSON object')
     return [
@@ -164,6 +169,7 @@ def routes(data: dict) -> list[dict]:
             "output_device": route.get("output_device"),
             "output_channel": route.get("output_channel"),
             "shortcut": route.get("shortcut"),
+            "muted": route.get("muted", False),
             "preset": route.get("preset", {}),
         }
         for route in saved

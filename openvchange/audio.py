@@ -63,6 +63,16 @@ class Levels:
     route: int = 0  # position of the route in AudioProcessor.routes
 
 
+@dataclass(frozen=True)
+class StreamEnds:
+    """What a stream was opened for: its devices, its channel count, and its buffer size."""
+
+    input_device: int | None
+    output_device: int | None
+    channels: int
+    frames: int
+
+
 def to_db(level: float) -> float:
     """A linear level in decibels, with silence at -200 dB."""
     return 20.0 * math.log10(max(level, 1e-10))
@@ -114,6 +124,9 @@ class Route:
         self.output_channel: int | None = None
         self.effects = EffectsChain(sample_rate)
         self.effects_enabled = True  # False passes the input on untouched
+        # True sends silence on in place of the route's audio. The input is still metered,
+        # and the effects still run, so that unmuting picks up at once.
+        self.muted = False
         self.chunk_size = 1024  # frames per buffer. A device shared with another route gets the larger
 
         # Carries the audio from the input stream to the output stream, while the
@@ -165,6 +178,9 @@ class AudioProcessor(QObject):
         self.streams: list[pyaudio.Stream] = []
         # The devices of each stream, by name, in the order of `streams`.
         self.stream_devices: list[str] = []
+        # What each stream was opened for, in the order of `streams`. Restarting a route
+        # reopens some of them and keeps the rest.
+        self.stream_ends: list[StreamEnds] = []
 
         # What the app starts as: one input, its effects, one output.
         self.routes: list[Route] = []
@@ -358,18 +374,27 @@ class AudioProcessor(QObject):
     # --- processing ----------------------------------------------------------------
 
     def run(self, route: Route, data: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
-        """One buffer through the effects of a route. A bypassed route gets `data` itself back."""
+        """One buffer through the effects of a route.
+
+        A bypassed route gets `data` itself back, and a muted one silence.
+        """
         input_peak = peak(data)
 
         # Bypass - return input untouched, but drop stale filter state
         # so re-enabling the chain does not click.
         if not route.effects_enabled:
             route.effects.reset_effect_states()
-            self.measure(route, len(data), input_peak, input_peak, input_peak)
-            return data
+            processed, unclipped = data, input_peak
+        else:
+            processed = route.effects.process(data)
+            unclipped = route.effects.peak_before_clipping
 
-        processed = route.effects.process(data)
-        self.measure(route, len(processed), input_peak, peak(processed), route.effects.peak_before_clipping)
+        # Muted: the effects have run, so unmuting picks up where the voice is, but none of
+        # it goes out. The output meter shows the silence that does.
+        if route.muted:
+            self.measure(route, len(data), input_peak, 0.0, 0.0)
+            return np.zeros(len(data), dtype=np.float32)
+        self.measure(route, len(processed), input_peak, peak(processed), unclipped)
         return processed
 
     def apply_filters(self, audio_data: bytes, route: Route | None = None) -> bytes:
@@ -581,32 +606,161 @@ class AudioProcessor(QObject):
         for route, count in zip(self.routes, counted):
             route.dropouts = count
 
+    def restart_route(
+        self, route: Route, chunk_size: int | None = None, pitch_voices: int | None = None
+    ) -> list[Route]:
+        """Start one route again while the others run on. Returns the other routes it paused.
+
+        Streams belong to devices, not to routes, so the streams of the route's input and
+        output are closed and opened again, at the sample rate every other stream runs at.
+        Every other route on one of those devices goes silent while that happens and its
+        link starts afresh; those routes are returned. The route itself starts as a start
+        would leave it: its effects clean, its meters and dropouts from zero, and the buffer
+        size and number of pitch voices given here in use.
+
+        Raises AudioStartError, with a message for the status line, if a device refuses the
+        rate or a stream cannot be opened or started again. Every stream is stopped then:
+        the routes on that device cannot run, and the window waits for it as for a device
+        that stopped responding. The route keeps the dropouts it had counted, as after a
+        start that fails.
+        """
+        if not self.running or self.failed:
+            raise RuntimeError("a route can only be restarted while audio is running")
+        if route not in self.routes:
+            raise ValueError("the route is not one of this engine's")
+
+        mine = {
+            index
+            for index, ends in enumerate(self.stream_ends)
+            if (ends.input_device is not None and ends.input_device == route.input_device)
+            or (ends.output_device is not None and ends.output_device == route.output_device)
+        }
+        reopening = [self.stream_ends[index] for index in sorted(mine)]
+        closing = [self.streams[index] for index in sorted(mine)]
+        kept = [index for index in range(len(self.streams)) if index not in mine]
+        self.streams = [self.streams[index] for index in kept]
+        self.stream_devices = [self.stream_devices[index] for index in kept]
+        self.stream_ends = [self.stream_ends[index] for index in kept]
+        for stream in closing:
+            close_stream(stream)
+        # Nothing counts for the route now. A restart that fails puts this back.
+        counted = self.dropouts(route)
+
+        # The input of the route has no stream now, so nothing runs its effects: the one
+        # time its stream settings can change.
+        if chunk_size is not None:
+            route.chunk_size = chunk_size
+        if pitch_voices is not None:
+            route.effects.set_pitch_num_voices(pitch_voices)
+        route.effects.reset()
+        route.reset_meters()
+        with self._dropout_lock:
+            route.dropouts = 0
+
+        opened = len(self.streams)
+        try:
+            for ends in reopening:
+                self.check_reopen(ends)
+            duplex = len(reopening) == 1 and None not in (reopening[0].input_device, reopening[0].output_device)
+            if duplex:
+                interrupted = []
+                self.open_stream(
+                    self.duplex_callback(route),
+                    channels=1,
+                    frames=route.chunk_size,
+                    input_device=route.input_device,
+                    output_device=route.output_device,
+                )
+            else:
+                interrupted = self.reopen_streams(route, reopening)
+            for stream in self.streams[opened:]:
+                stream.start_stream()
+        except AudioStartError:
+            self.stop()
+            route.dropouts = counted
+            raise
+        except Exception as e:  # PortAudio raises several unrelated types
+            logger.exception("Could not open the streams of a route again")
+            self.stop()
+            route.dropouts = counted
+            raise AudioStartError(describe(e)) from e
+        logger.info("Route %d restarted on %s", self.routes.index(route) + 1, "; ".join(self.stream_devices[opened:]))
+        return interrupted
+
+    def check_reopen(self, ends: StreamEnds) -> None:
+        """Raise AudioStartError if a device of a stream cannot be opened again at the rate in use."""
+        for device, is_input in ((ends.input_device, True), (ends.output_device, False)):
+            if device is None:
+                continue
+            problem = self.refusal(device, is_input, ends.channels, self.sample_rate)
+            if problem is not None:
+                name = self.pa.get_device_info_by_index(device)["name"]
+                raise AudioStartError(f"{name} cannot be opened at {self.sample_rate} Hz: {problem}")
+
+    def reopen_streams(self, route: Route, reopening: list[StreamEnds]) -> list[Route]:
+        """Open again the streams a route restart closed, with new links. Returns the other routes on them.
+
+        A device reopened gets the largest buffer size of the routes on it, as at a start.
+        The streams that kept running keep the size they were opened with.
+        """
+        inputs = {ends.input_device: ends.channels for ends in reopening if ends.input_device is not None}
+        outputs = {ends.output_device: ends.channels for ends in reopening if ends.output_device is not None}
+        frames_in = {ends.input_device: ends.frames for ends in self.stream_ends if ends.input_device is not None}
+        frames_out = {ends.output_device: ends.frames for ends in self.stream_ends if ends.output_device is not None}
+        for device in inputs:
+            frames_in[device] = buffer_frames([r for r in self.routes if r.input_device == device])
+        for device in outputs:
+            frames_out[device] = buffer_frames([r for r in self.routes if r.output_device == device])
+
+        affected = [r for r in self.routes if r.input_device in inputs or r.output_device in outputs]
+        for other in affected:
+            block = max(frames_in[other.input_device], frames_out[other.output_device])
+            old, other.link = other.link, Link(block, self.sample_rate)
+            if other is not route and old is not None:
+                # The count outlives the link, as at stop.
+                with self._dropout_lock:
+                    other.dropouts += old.gaps
+
+        # Outputs first, so that nothing is captured before there is somewhere for it to go.
+        for device, channels in outputs.items():
+            self.open_output(device, channels, frames_out[device])
+        for device, channels in inputs.items():
+            self.open_input(device, channels, frames_in[device])
+        return [r for r in affected if r is not route]
+
     def open_streams(self, inputs: Mapping[int, int], outputs: Mapping[int, int]) -> None:
         """Open a stream per device, with a link along each route.
 
         A device in use by several routes is opened with the largest of their buffer
         sizes: a larger buffer is the safer choice for all of them.
         """
-        def frames(routes: list[Route]) -> int:
-            return max(r.chunk_size for r in routes)
-
-        starting = {device: [r for r in self.routes if r.input_device == device] for device in inputs}
-        arriving = {device: [r for r in self.routes if r.output_device == device] for device in outputs}
+        frames_in = {device: buffer_frames([r for r in self.routes if r.input_device == device]) for device in inputs}
+        frames_out = {
+            device: buffer_frames([r for r in self.routes if r.output_device == device]) for device in outputs
+        }
         for route in self.routes:
-            block = max(frames(starting[route.input_device]), frames(arriving[route.output_device]))
+            block = max(frames_in[route.input_device], frames_out[route.output_device])
             route.link = Link(block, self.sample_rate)
 
         # Outputs first, so that nothing is captured before there is somewhere for it to go.
         for device, channels in outputs.items():
-            sources = np.zeros(channels, dtype=int)
-            for route in arriving[device]:
-                sources[slice(None) if route.output_channel is None else route.output_channel] += 1
-            callback = self.output_callback(arriving[device], channels, sources > 1)
-            self.open_stream(callback, channels, frames(arriving[device]), output_device=device)
-
+            self.open_output(device, channels, frames_out[device])
         for device, channels in inputs.items():
-            callback = self.input_callback(starting[device], channels)
-            self.open_stream(callback, channels, frames(starting[device]), input_device=device)
+            self.open_input(device, channels, frames_in[device])
+
+    def open_output(self, device: int, channels: int, frames: int) -> None:
+        """Open the stream of an output device, for the routes that end there."""
+        arriving = [r for r in self.routes if r.output_device == device]
+        sources = np.zeros(channels, dtype=int)
+        for route in arriving:
+            sources[slice(None) if route.output_channel is None else route.output_channel] += 1
+        callback = self.output_callback(arriving, channels, sources > 1)
+        self.open_stream(callback, channels, frames, output_device=device)
+
+    def open_input(self, device: int, channels: int, frames: int) -> None:
+        """Open the stream of an input device, for the routes that start there."""
+        starting = [r for r in self.routes if r.input_device == device]
+        self.open_stream(self.input_callback(starting, channels), channels, frames, input_device=device)
 
     def open_stream(
         self,
@@ -635,6 +789,7 @@ class AudioProcessor(QObject):
             )
         )
         self.stream_devices.append(devices)
+        self.stream_ends.append(StreamEnds(input_device, output_device, channels, frames))
 
     def check_streams(self) -> None:
         """Report a stream that has stopped by itself, as one does when its device goes away.
@@ -667,24 +822,37 @@ class AudioProcessor(QObject):
 
         streams, self.streams = self.streams, []
         self.stream_devices = []
+        self.stream_ends = []
         if streams:
             logger.info("Audio stopped")
         for stream in streams:
-            # Closing is tried even when stopping fails, as it may for a stream that failed
-            # to start or whose device has gone. Otherwise the stream would stay open.
-            try:
-                stream.stop_stream()
-            except Exception:
-                logger.exception("Could not stop an audio stream cleanly")
-            try:
-                stream.close()
-            except Exception:
-                logger.exception("Could not close an audio stream")
+            close_stream(stream)
         for route in self.routes:
             # The count outlives the link, so that it can still be shown after a stop.
             if route.link is not None:
                 route.dropouts += route.link.gaps
             route.link = None
+
+
+def close_stream(stream: pyaudio.Stream) -> None:
+    """Stop a stream and close it.
+
+    Closing is tried even when stopping fails, as it may for a stream that failed to start
+    or whose device has gone. Otherwise the stream would stay open.
+    """
+    try:
+        stream.stop_stream()
+    except Exception:
+        logger.exception("Could not stop an audio stream cleanly")
+    try:
+        stream.close()
+    except Exception:
+        logger.exception("Could not close an audio stream")
+
+
+def buffer_frames(routes: list[Route]) -> int:
+    """The buffer size of a device that these routes use: the largest of theirs."""
+    return max(r.chunk_size for r in routes)
 
 
 def describe(error: BaseException) -> str:

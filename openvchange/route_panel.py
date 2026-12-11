@@ -150,6 +150,11 @@ class RoutePanel(QWidget):
     # The window knows where the log is, and opens its folder.
     open_log_requested = Signal()
 
+    # The route was muted (True) or unmuted, however that happened.
+    muted_changed = Signal(bool)
+    # Restart Route was pressed. The window restarts the route, since it knows the others.
+    restart_requested = Signal()
+
     def __init__(self, engine: AudioProcessor, route: Route, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.engine = engine
@@ -365,6 +370,28 @@ class RoutePanel(QWidget):
         )
         meter_layout.addRow("Dropouts:", self.dropouts_label)
         self.show_dropouts(0)
+
+        # This route alone: silence it, or start it again while the others play on.
+        self.mute_checkbox = QCheckBox("Mute")
+        self.mute_checkbox.setToolTip(
+            "Play nothing of this route. The input meter still shows what comes in, and the "
+            "other routes play on."
+        )
+        self.mute_checkbox.toggled.connect(self.on_mute_toggled)
+        self.restart_button = QPushButton("Restart Route")
+        self.restart_button.setToolTip(
+            "Open the devices of this route again and start its effects afresh, while the other "
+            "routes play on. A buffer size or number of pitch voices that a preset or Reset to "
+            "Defaults set while audio ran takes effect. Another route on the same input or "
+            "output pauses for a moment too."
+        )
+        self.restart_button.setEnabled(False)  # the window enables it while audio runs
+        self.restart_button.clicked.connect(self.restart_requested)
+        route_row = QHBoxLayout()
+        route_row.addWidget(self.mute_checkbox)
+        route_row.addStretch()
+        route_row.addWidget(self.restart_button)
+        meter_layout.addRow("", route_row)
         meter_group.setLayout(meter_layout)
         main_layout.addWidget(meter_group)
 
@@ -558,7 +585,11 @@ class RoutePanel(QWidget):
         advanced_group.setLayout(advanced_form)
         advanced_layout.addWidget(advanced_group)
 
-        note_label = QLabel("Note: Changes to these settings take effect when the audio stream is next started.")
+        note_label = QLabel(
+            "Note: These settings are locked while audio runs and take effect when it is next "
+            "started. A preset that holds them, or Reset to Defaults, can still change them while "
+            "it runs; Restart Route on the Main tab then puts them into effect for this route."
+        )
         note_label.setWordWrap(True)
         advanced_layout.addWidget(note_label)
 
@@ -663,6 +694,11 @@ class RoutePanel(QWidget):
 
     def on_effects_toggled(self, checked):
         self.route.effects_enabled = checked
+
+    def on_mute_toggled(self, checked):
+        # The audio threads read it as it is; it can change at any time.
+        self.route.muted = checked
+        self.muted_changed.emit(checked)
 
     def on_gain_changed(self, value):
         self.gain_label.setText(f"{value} dB")
