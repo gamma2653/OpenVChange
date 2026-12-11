@@ -51,6 +51,20 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - **Mute**, under the meters of a route, silences that route alone. Nothing of it is played, while its input meter still shows what comes in and the other routes play on. Its effects keep running, so unmuting picks up at once. The tab of a muted route says *(muted)*. Mute can be switched at any time, also while audio is running, and is remembered between launches. It is not part of a preset
 - **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a buffer size or number of pitch voices that a preset or **Reset to Defaults** gave it while audio ran takes effect (the two controls themselves are locked while audio runs). One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), all audio stops and the app waits for the device as it does for one that stops responding (see [Devices](#devices)); **Stop** gives up waiting
 
+### Scenes
+
+A **scene** is a whole setup kept under a name: every route, with its name, its devices and channels, whether it is muted, and its effect and voice settings (everything a preset holds, plus **Enable Effects** and the pitch voices). Use one per occasion, such as *Stream* or *Late call*, and switch between them in one step.
+
+- **Scenes > Save Scene...** saves the routes as they are. Saving under a name already in use asks before replacing that scene
+- **Scenes > Load Scene** lists your scenes; choosing one replaces every route with those of the scene, adding or removing tabs as needed. A scene is only loaded when you choose it, never when the app starts
+- **Scenes > Rename Scene** and **Scenes > Delete Scene** rename a scene or delete its file. Deleting a scene leaves the routes as they are
+- Devices are found again by their name (and audio system, such as WASAPI), as after a restart. If one is not plugged in, the scene still loads, the status line names the device and the route, and which device is selected in its place, and the device is selected again once it is back. A device without the channel the scene uses is selected with **All**, and the status line says so
+- Loading a scene while audio runs asks first. Audio then stops, the scene is loaded, and audio starts again on its routes, unless one of its devices is missing: then it stays stopped until you press **Start**
+- The buffer size is not part of a scene, since it suits the computer rather than the setup: loading a scene leaves it as it is. Neither are the keyboard shortcuts
+- **Show all devices** is saved with a scene and set again when it is loaded, since its devices were chosen with it
+- A scene that cannot be used (damaged, or saved by a newer version of OpenVChange) is not loaded, nothing changes, and the status line says why, naming the route and the setting at fault
+- Scenes are files in the `Scenes` folder beside the settings (see [Where settings are kept](#where-settings-are-kept)), one `.json` file each, named after the scene. A scene name follows the same rules as a preset name, without the built-in names
+
 ### Devices
 
 - Any input and output device on the system can be used
@@ -136,7 +150,7 @@ A single route runs both of its devices as one stream. More routes run each devi
 
 In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`. Deleting the file returns the app to its defaults. If the file cannot be used (for example after a mistake while editing it by hand), the status line says what is wrong and in which route (such as `the "shortcut" of route 2 is not text`), and the app starts with its defaults and renames the file `settings.json.bad` (replacing an earlier one), so it is not lost when the window closes. To use it again, close the app first, then mend it and rename it back: closing the window saves the settings in use as `settings.json`. If the file cannot be read (another program holds it) or cannot be renamed, the app leaves it as it is and does not save its settings when the window closes, so the file is not written over.
 
-Your presets are in the `Presets` folder beside it, `%APPDATA%\OpenVChange\Presets` on Windows, one `.json` file each. Deleting `settings.json` leaves them alone.
+Your presets are in the `Presets` folder beside it, `%APPDATA%\OpenVChange\Presets` on Windows, one `.json` file each. Your scenes are in the `Scenes` folder, `%APPDATA%\OpenVChange\Scenes`, one `.json` file each with a `version` number. Deleting `settings.json` leaves both alone.
 
 ### The log
 
