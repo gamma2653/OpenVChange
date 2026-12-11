@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import html
+import logging
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QWidget
+
+logger = logging.getLogger(__name__)
 
 
 class StatusLine(QLabel):
     """The status line: plain text, with all of it in the tooltip for a message that does not fit.
 
     The tooltip is set with every message, so it never shows one the line no longer does.
+    Each message is also written to the log, so that it reads as what the user saw. One
+    repeated as it stands, such as each attempt of a wait, is logged once.
     """
 
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
@@ -22,6 +27,8 @@ class StatusLine(QLabel):
         self.setText(text)
 
     def setText(self, text: str) -> None:
+        if text and text != self.text():
+            logger.info("%s", text)
         super().setText(text)
         # Unlike a label, a tooltip has no text format: Qt guesses, and takes text such as a
         # route named A<b>B</b> for markup. Escaped and marked as rich text, it is always

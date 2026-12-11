@@ -66,6 +66,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**, and turn it off there with **Remove**; each route can have one. Windows only
 - The routes, with their names, devices, settings, and shortcuts, are remembered between launches
 - Problems are shown in the status line: a device that could not be opened or that stopped while running, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
+- **Open Log Folder**, at the foot of **Advanced Settings**, opens the folder of the log, where everything the status line said is kept with more detail. See [The log](#the-log)
 
 ## Recommended Setup: VB-Audio Virtual Cable
 
@@ -131,6 +132,27 @@ A single route runs both of its devices as one stream. More routes run each devi
 In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`. Deleting the file returns the app to its defaults. If the file cannot be used (for example after a mistake while editing it by hand), the app starts with its defaults and renames the file `settings.json.bad` (replacing an earlier one), so it is not lost when the window closes. To use it again, close the app first, then mend it and rename it back: closing the window saves the settings in use as `settings.json`. If the file cannot be read (another program holds it) or cannot be renamed, the app leaves it as it is and does not save its settings when the window closes, so the file is not written over.
 
 Your presets are in the `Presets` folder beside it, `%APPDATA%\OpenVChange\Presets` on Windows, one `.json` file each. Deleting `settings.json` leaves them alone.
+
+### The log
+
+OpenVChange writes what happens while it runs to `openvchange.log`, beside `settings.json` (`%APPDATA%\OpenVChange\openvchange.log` on Windows). The log holds:
+
+- each start, with the version, the system, and every device found;
+- when audio starts and stops, at which sample rate and on which devices;
+- a device that stops responding, and each attempt to reconnect;
+- devices plugged in or removed;
+- every message of the status line;
+- the details of any error, including an error nothing else caught. When such an error happens in the window itself, it is also named in the status line, with where the log is.
+
+It holds no audio. When something goes wrong, this is the file to read, or to attach to a bug report. Read it before you share it: it names your devices, routes, and preset files.
+
+**Open Log Folder**, at the foot of **Advanced Settings**, opens the folder, and the status line names the file. Hover over the button to see the path.
+
+The log is kept small. Once it reaches about 1 MB, it is renamed `openvchange.log.1`, and an earlier `.1` becomes `.2`. At most three files, about 3 MB, are kept.
+
+If the folder cannot be written, the app runs without a log: the button is greyed out, and its tooltip says why. If another program has the file open, so that it cannot be renamed, the app keeps writing to it and tries again later, so until then the file can grow past 1 MB.
+
+Run from source with `poetry run openvchange`, the app writes the same log, and errors nothing caught are also printed in the console. Other warnings and errors go only to the log.
 
 ## Building a Standalone Executable
 

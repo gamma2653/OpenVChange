@@ -119,7 +119,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 **`openvchange/widgets.py`** - Widgets that Qt does not provide
 - `LevelMeter`: a peak meter on a decibel scale with peak hold and a clip light. Its drawing is tested by rendering it and reading pixels
 - `PresetList`: a `QComboBox` that emits `about_to_open` before its popup opens, so the window can read the presets folder again
-- `StatusLine`: the window's status line. Plain text, never markup, and `setText()` puts the whole message in the tooltip too, so a long message can be read and the tooltip never shows an earlier one
+- `StatusLine`: the window's status line. Plain text, never markup, and `setText()` puts the whole message in the tooltip too, so a long message can be read and the tooltip never shows an earlier one. It also logs each message, once while it is repeated as it stands
 
 **`openvchange/presets.py`** - Preset files
 - Reads, checks, and writes presets; no Qt
@@ -145,6 +145,14 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - `DeviceWatcher` listens for `WM_DEVICECHANGE` through a native event filter, as `hotkey.py` does. It emits `changed` once Windows has been quiet for `SETTLE_MS`: one device sends several messages, and its audio endpoints appear a little after the first
 - PortAudio only finds new devices when it is restarted, which is why the window only rescans while no stream is open
 - Tests post the real message to the thread, as the shortcut tests do, and drive the debounce through `notice()`
+
+**`openvchange/logs.py`** - The log file
+- `start()` writes INFO and above to `openvchange.log` beside `settings.json`. The handler sits on the **root** logger, because in the executable (and with `python -m`) the entry script runs as `__main__`, outside the package. `stop()` removes it again
+- `LogFile`: a `RotatingFileHandler` capped at `MAX_BYTES`, with `BACKUPS` older files. When the file cannot be renamed (another program has it open), it keeps writing and tries again once the file has grown by a tenth of the cap, instead of dropping messages
+- A folder that cannot be written raises `LogError`; `main()` then runs without a log, and the Open Log Folder button says why. The log must never be needed for the app to run
+- `UnhandledErrors` logs every exception nothing caught: `sys.excepthook` (which is where Qt sends one raised in a slot) and `threading.excepthook`. Main-thread ones go on to `report` (`MainWindow.report_unhandled()`). The previous hooks still run while `sys.stderr` exists
+- Only `main()` starts the log. Tests never do, except `tests/test_logs.py`, which stops it after each test and puts the excepthooks back by hand (not with monkeypatch: pytest has a thread hook of its own around each test)
+- What reaches the log: every status-line message (`StatusLine.setText()`, once when repeated), the startup line and the device list (`MainWindow.log_devices()`, also at each rescan), audio start and stop with the rate and devices (`AudioProcessor.start()`/`stop()`), device changes, each reconnect attempt, and every warning and exception logged elsewhere
 
 **`openvchange/resources.py`** and **`openvchange/assets/`** - Files that ship with the app
 - The icon is drawn by `scripts/make_icon.py`; the files in `assets/` are its output and are committed. A test fails if they no longer match the drawing
@@ -207,4 +215,5 @@ The slider ranges are wider than is useful for most voices, and users have prese
 - PyAudio callbacks run in separate threads, one per stream; use Qt signals to communicate with GUI
 - Buffer size and pitch voice count are stream settings of each route: the engine reads them while processing, so `RoutePanel.apply_stream_settings()` only passes them on while the streams are stopped
 - The callback must never raise and must never return the input on failure: for a voice changer, leaking the unprocessed voice is worse than silence. On an error it returns silence and emits `error_occurred`, and the window stops the streams. A failure on any route silences every output
-- `AudioProcessor.start()` raises `AudioStartError` with a message fit for the status line. The packaged app has no console, so `print` reaches nobody; use `logging` for detail and the status line for the user
+- `AudioProcessor.start()` raises `AudioStartError` with a message fit for the status line. The packaged app has no console, so `print` reaches nobody; use `logging` for detail (it reaches `openvchange.log`, see `logs.py`) and the status line for the user
+- Every route's Advanced Settings tab has **Open Log Folder** beside the version label (`RoutePanel.open_log_button`, `open_log_requested`, `show_log()`); the window opens the folder (`MainWindow.on_open_log_folder()`)

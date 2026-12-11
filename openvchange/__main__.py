@@ -5,8 +5,8 @@ import sys
 import weakref
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIcon, QKeySequence
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openvchange import __version__, presets, resources, settings
-from openvchange.audio import AudioProcessor, AudioStartError
+from openvchange import __version__, logs, presets, resources, settings
+from openvchange.audio import AudioProcessor, AudioStartError, describe
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.devicewatch import DeviceWatcher
 from openvchange.hotkey import HotkeyError
@@ -57,9 +57,12 @@ def clean_route_name(text):
 class MainWindow(QMainWindow):
     """Main application window: a tab per route, and what applies to all of them."""
 
-    def __init__(self, settings_path=None):
+    def __init__(self, settings_path=None, log_path=None, log_problem=""):
         super().__init__()
         self.settings_path = settings_path or settings.default_path()
+        # The log file main() writes, or None, and then why there is none.
+        self.log_path = Path(log_path) if log_path is not None else None
+        self.log_problem = log_problem
         # False while the settings file holds what could not be restored and is still in
         # place: saving at close would write over it.
         self.save_on_close = True
@@ -111,6 +114,7 @@ class MainWindow(QMainWindow):
         self.preset_folder = ""
 
         self.init_ui()
+        self.log_devices()
         self.add_route_panel(self.audio_processor.routes[0])
         skipped = self.refresh_library()
         self.restore_settings()
@@ -214,6 +218,8 @@ class MainWindow(QMainWindow):
         panel.controls_changed.connect(self.on_controls_changed)
         panel.show_all_toggled.connect(self.on_show_all_toggled)
         panel.refresh_requested.connect(self.on_refresh_devices)
+        panel.open_log_requested.connect(self.on_open_log_folder)
+        panel.show_log(self.log_path, self.log_problem)
         panel.shortcut_owner = self.shortcut_owner_for(panel)
         panel.populate_devices(self.devices(), self.show_all_devices)
         panel.route_name = ""  # none: the route is known by its number
@@ -322,6 +328,16 @@ class MainWindow(QMainWindow):
     def devices(self):
         return self.audio_processor.list_devices(all_host_apis=self.show_all_devices)
 
+    def log_devices(self):
+        """Write every device PortAudio found to the log, whatever the filter shows."""
+        if not logger.isEnabledFor(logging.INFO):
+            return
+        found = [
+            f"{device.identity} ({device.input_channels} in, {device.output_channels} out)"
+            for device in self.audio_processor.list_devices(all_host_apis=True)
+        ]
+        logger.info("Devices found: %s", "; ".join(found) or "none")
+
     def populate_devices(self):
         """Fill the device lists of every route, keeping each selection where it still exists.
 
@@ -399,6 +415,7 @@ class MainWindow(QMainWindow):
             for _, _, picker in self.device_pickers()
         }
         self.audio_processor.refresh_devices()
+        self.log_devices()
         notes = self.populate_devices()
         several = len(self.routes) > 1
         for index, side, picker in self.device_pickers():
@@ -425,6 +442,7 @@ class MainWindow(QMainWindow):
         """Windows says devices were plugged in or removed."""
         if self.closed:
             return
+        logger.info("Windows reports that devices were plugged in or removed")
         if self.reconnect_timer.isActive():
             self.reconnect_timer.start()  # the next attempt counts from this one
             self.try_reconnect(counted=False)
@@ -812,6 +830,9 @@ class MainWindow(QMainWindow):
             return
         if counted:
             self.reconnect_attempts += 1
+            logger.info("Looking for the devices again (attempt %d of %d)", self.reconnect_attempts, RECONNECT_ATTEMPTS)
+        else:
+            logger.info("Looking for the devices again after a device change")
         missing, notes = self.find_chosen_devices()
 
         problem = None
@@ -892,6 +913,30 @@ class MainWindow(QMainWindow):
         if notes:
             status += f". Devices changed while audio ran ({'; '.join(notes)})"
         self.status_label.setText(status)
+
+    # --- the log -------------------------------------------------------------------
+
+    def on_open_log_folder(self):
+        """Open the folder of the log file, and name the file in the status line."""
+        if self.log_path is None:
+            return
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.log_path.parent))):
+            self.status_label.setText(f"Status: The log is {self.log_path}")
+        else:
+            self.status_label.setText(f"Status: Could not open the log folder. The log is {self.log_path}")
+
+    def report_unhandled(self, error):
+        """Say that something went wrong that nothing handled, and where the details are.
+
+        Called by logs.UnhandledErrors once the exception is in the log.
+        """
+        if self.closed:
+            return
+        text = describe(error)
+        name = type(error).__name__
+        what = text if text == name else f"{name}: {text}"
+        where = f" Details are in the log: {self.log_path}" if self.log_path is not None else ""
+        self.status_label.setText(f"Status: Something went wrong: {what}.{where}")
 
     # --- settings ------------------------------------------------------------------
 
@@ -1055,6 +1100,17 @@ def identify_to_windows():
 
 def main():
     """Application entry point."""
+    # First of all, so that a failure while the window is built is in the log too. The
+    # app runs without a log if its folder cannot be written.
+    log_path, log_problem = None, ""
+    try:
+        log_path = logs.start()
+    except logs.LogError as e:
+        log_problem = str(e)
+    errors = logs.UnhandledErrors()
+    errors.install()
+    logger.info("OpenVChange %s starting (%s)", __version__, logs.describe_system())
+
     identify_to_windows()
     app = QApplication(sys.argv)
     app.setApplicationName("OpenVChange")
@@ -1062,10 +1118,13 @@ def main():
     app.setStyle("Fusion")
     app.setWindowIcon(application_icon())
 
-    window = MainWindow()
+    window = MainWindow(log_path=log_path, log_problem=log_problem)
+    errors.report = window.report_unhandled
     window.show()
 
-    sys.exit(app.exec())
+    code = app.exec()
+    logger.info("OpenVChange closed")
+    sys.exit(code)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence
@@ -146,6 +147,9 @@ class RoutePanel(QWidget):
     # handles them.
     show_all_toggled = Signal(bool)
     refresh_requested = Signal()
+
+    # The window knows where the log is, and opens its folder.
+    open_log_requested = Signal()
 
     def __init__(self, engine: AudioProcessor, route: Route, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -591,12 +595,31 @@ class RoutePanel(QWidget):
 
         advanced_layout.addStretch()
 
+        self.open_log_button = QPushButton("Open Log Folder")
+        self.open_log_button.clicked.connect(self.open_log_requested)
+        self.show_log(None)
+
         self.version_label = QLabel(f"OpenVChange {__version__}")
         self.version_label.setEnabled(False)
-        self.version_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        advanced_layout.addWidget(self.version_label)
+        self.version_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        about_row = QHBoxLayout()
+        about_row.addWidget(self.open_log_button)
+        about_row.addStretch()
+        about_row.addWidget(self.version_label)
+        advanced_layout.addLayout(about_row)
 
         self.tabs.addTab(advanced_tab, "Advanced Settings")
+
+    def show_log(self, path: Path | None, problem: str = "") -> None:
+        """Say where the log is, on the button that opens its folder, or why there is none."""
+        self.open_log_button.setEnabled(path is not None)
+        if path is not None:
+            self.open_log_button.setToolTip(f"What the app recorded while it ran, for when something goes wrong: {path}")
+        elif problem:
+            self.open_log_button.setToolTip(f"No log is being written: {problem}")
+        else:
+            self.open_log_button.setToolTip("No log is being written")
 
     # --- devices -------------------------------------------------------------------
 

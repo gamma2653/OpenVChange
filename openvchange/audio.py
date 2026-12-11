@@ -531,6 +531,7 @@ class AudioProcessor(QObject):
             self.running = True
             for stream in self.streams:
                 stream.start_stream()
+            logger.info("Audio started at %d Hz on %s", self.sample_rate, "; ".join(self.stream_devices))
         except AudioStartError:
             self.stop()
             self._keep_dropouts(counted)
@@ -632,6 +633,8 @@ class AudioProcessor(QObject):
 
         streams, self.streams = self.streams, []
         self.stream_devices = []
+        if streams:
+            logger.info("Audio stopped")
         for stream in streams:
             # Closing is tried even when stopping fails, as it may for a stream that failed
             # to start or whose device has gone. Otherwise the stream would stay open.
