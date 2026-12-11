@@ -106,8 +106,9 @@ class MainWindow(QMainWindow):
         self.device_watch.changed.connect(self.on_devices_changed)
         self.devices_changed = False
         # Why the last look for devices found none because PortAudio could not be started,
-        # or None when it could (`look_for_devices()`).
-        self.scan_problem = None
+        # or None when it could (`look_for_devices()`). The first look is the engine's own,
+        # when it was made.
+        self.scan_problem = self.audio_processor.portaudio_problem
 
         # Per device list (DevicePicker), a device the user chose that went away while audio
         # was stopped, that a wait for a lost device gave up on, or that was saved but is not
@@ -132,6 +133,8 @@ class MainWindow(QMainWindow):
         self.add_route_panel(self.audio_processor.routes[0])
         skipped = self.refresh_library()
         self.restore_settings()
+        if self.scan_problem is not None:
+            self.say_no_devices_at_launch()
         if skipped:
             self.report_skipped(skipped, said=self.status_label.text())
         self.reported_skipped = skipped
@@ -418,6 +421,22 @@ class MainWindow(QMainWindow):
         if not separator:
             return identity
         return f"{name} [{host_api}]" if self.show_all_devices else name
+
+    def no_devices_listed(self):
+        """What to tell the user while PortAudio could not be started, so nothing is listed."""
+        return f"No devices could be listed: {self.scan_problem}. Press Refresh to try again"
+
+    def say_no_devices_at_launch(self):
+        """Say that PortAudio could not be started when the app opened, then what restoring the settings said.
+
+        The saved devices are then not listed either. restore_settings() has remembered them
+        (`stand_ins`), so the first look that works selects them again.
+        """
+        status = f"Status: {self.no_devices_listed()}"
+        said = self.status_label.text()
+        if said != "Status: Stopped":
+            status += f". {said.removeprefix('Status: ')}"
+        self.status_label.setText(status)
 
     def look_for_devices(self):
         """Have the engine look for devices again. Returns a note on why it could not, or none.
@@ -735,8 +754,10 @@ class MainWindow(QMainWindow):
         """Why a route cannot start for want of a device.
 
         A device list that has devices always has one selected, so the usual reason is
-        that none was found.
+        that none was found, or that PortAudio could not be started to look for any.
         """
+        if self.scan_problem is not None:
+            return self.no_devices_listed()
         panel = self.routes[index]
         absent = [side for side, picker in (("input", panel.input), ("output", panel.output)) if picker.device.count() == 0]
         if not absent:

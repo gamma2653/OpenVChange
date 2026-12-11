@@ -175,7 +175,16 @@ class AudioProcessor(QObject):
         self._failure_lock = threading.Lock()
         self._dropout_lock = threading.Lock()
 
-        self.pa = pyaudio.PyAudio()
+        # Why PortAudio is not running while `pa` is None: it could not be started, here or by
+        # the last refresh_devices(). Nothing is listed and nothing starts until a refresh works.
+        self.portaudio_problem = None
+        self.pa = None
+        try:
+            self.pa = pyaudio.PyAudio()
+        except Exception as e:  # PortAudio raises several unrelated types
+            # The window must still open, and say why there are no devices.
+            logger.exception("Could not start PortAudio")
+            self.portaudio_problem = f"PortAudio could not be started ({describe(e)})"
 
     @property
     def effects(self) -> EffectsChain:
@@ -258,8 +267,10 @@ class AudioProcessor(QObject):
         PortAudio only scans when it starts up, so it is shut down and started again.
         That invalidates every device index, and cannot be done while a stream is open.
 
-        Raises DeviceScanError if PortAudio cannot be started again. Nothing is listed
-        then, and nothing can start, until a later refresh succeeds: each one tries again.
+        Raises DeviceScanError if PortAudio cannot be started again, with the reason that is
+        then also in `portaudio_problem`. Nothing is listed then, and nothing can start, until
+        a later refresh succeeds: each one tries again. This is also how PortAudio that could
+        not be started when the processor was made is started at last.
         """
         if self.running or self.streams:
             raise RuntimeError("devices cannot be refreshed while audio is running")
@@ -276,7 +287,9 @@ class AudioProcessor(QObject):
             self.pa = pyaudio.PyAudio()
         except Exception as e:  # PortAudio raises several unrelated types
             logger.exception("Could not start PortAudio again to look for devices")
-            raise DeviceScanError(f"PortAudio could not be started ({describe(e)})") from e
+            self.portaudio_problem = f"PortAudio could not be started ({describe(e)})"
+            raise DeviceScanError(self.portaudio_problem) from e
+        self.portaudio_problem = None
 
     def supports(self, device: int, is_input: bool, channels: int, rate: int) -> bool:
         """Whether a device can be opened with this many channels at this sample rate."""

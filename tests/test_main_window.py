@@ -207,6 +207,14 @@ def test_a_refresh_that_cannot_look_for_devices_says_why_and_the_next_one_recove
         "is not listed any more: no other output device was found)"
     )
 
+    window.on_start()
+
+    assert not window.audio_processor.running
+    assert window.status_label.text() == (
+        "Status: No devices could be listed: PortAudio could not be started (Unanticipated host error). "
+        "Press Refresh to try again"
+    )
+
     FakePyAudio.init_error = None
     window.route.refresh_devices_button.click()
 
@@ -216,6 +224,70 @@ def test_a_refresh_that_cannot_look_for_devices_says_why_and_the_next_one_recove
         'Status: Found 1 input and 2 output devices (the input device, "Microphone (USB Audio)", is back and '
         'selected again; the output device, "CABLE Input (VB-Audio Virtual Cable)", is back and selected again)'
     )
+
+
+NO_PORTAUDIO = (
+    "Status: No devices could be listed: PortAudio could not be started (Unanticipated host error). "
+    "Press Refresh to try again"
+)
+
+
+def test_portaudio_that_cannot_be_started_at_launch_still_opens_the_window_and_says_why(qapp):
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    w = MainWindow()
+
+    assert w.audio_processor.pa is None
+    assert combo_items(w.route.input.device) == []
+    assert combo_items(w.route.output.device) == []
+    assert w.status_label.text() == NO_PORTAUDIO
+
+    w.on_start()
+
+    assert not w.audio_processor.running
+    assert w.status_label.text() == NO_PORTAUDIO
+    w.close()
+
+
+def test_after_portaudio_failed_at_launch_refresh_selects_the_saved_devices_again(qapp):
+    w = MainWindow()
+    w.route.output.device.setCurrentIndex(1)
+    w.close()
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    w = MainWindow()
+
+    # The saved devices are not found either, and that follows the reason.
+    assert w.status_label.text() == (
+        f"{NO_PORTAUDIO}. Stopped (the input device and the output device used last time was not found)"
+    )
+
+    FakePyAudio.init_error = None
+    w.route.refresh_devices_button.click()
+
+    assert w.route.input.device.currentText() == "Microphone (USB Audio)"
+    assert w.route.output.device.currentText() == "CABLE Input (VB-Audio Virtual Cable)"
+    assert w.status_label.text() == (
+        'Status: Found 1 input and 2 output devices (the input device, "Microphone (USB Audio)", is back and '
+        'selected again; the output device, "CABLE Input (VB-Audio Virtual Cable)", is back and selected again)'
+    )
+    w.on_start()
+    assert w.audio_processor.running
+    w.close()
+
+
+def test_closing_while_portaudio_could_not_be_started_keeps_the_saved_devices(qapp, settings_path):
+    w = MainWindow()
+    w.route.output.device.setCurrentIndex(1)
+    w.close()
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    w = MainWindow()
+    w.close()
+
+    route = json.loads(settings_path.read_text())["routes"][0]
+    assert route["input_device"] == "Windows WASAPI: Microphone (USB Audio)"
+    assert route["output_device"] == "Windows WASAPI: CABLE Input (VB-Audio Virtual Cable)"
 
 
 def test_devices_cannot_be_changed_or_refreshed_while_running(window):
