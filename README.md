@@ -151,7 +151,7 @@ To check the build:
 poetry run python scripts/check_exe.py
 ```
 
-It checks that `dist/OpenVChange-<version>.exe` is there, that Windows shows the name and version it was built for under **Properties > Details**, and that it starts. It starts the exe with a new, empty settings folder, so your own settings and presets are neither read nor changed, waits up to a minute for the main window (`--timeout` changes that), checks that it is still running a few seconds later, and then ends it. It looks for the window on the desktop, so run it in a normal Windows session, with no OpenVChange window open. Give another path to check an executable elsewhere.
+It checks that `dist/OpenVChange-<version>.exe` is there, that Windows shows the name and version it was built for under **Properties > Details**, and that it starts. It starts the exe with a new, empty settings folder, so your own settings and presets are neither read nor changed, and with a temp folder of its own for the exe to unpack into, which it removes afterwards. It waits up to a minute for the main window (`--timeout` changes that), checks that it is still running a few seconds later, and then ends it. It looks for the window on the desktop, so run it in a normal Windows session, with no OpenVChange window open. Give another path to check an executable elsewhere.
 
 On GitHub, the **Package** workflow (`.github/workflows/package.yml`) builds and checks the executable for every pull request that changes the app, its assets, the spec, the dependencies, or `scripts/check_exe.py`, and after every push to `main`. The executable is kept with the run as the `OpenVChange-exe` artifact for 14 days, so a build can be tried without releasing it.
 

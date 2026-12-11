@@ -18,7 +18,10 @@ build unpacks itself first, which takes a few seconds.
 
 The app is started with its settings folder (APPDATA) in a new temporary folder, so it
 starts with its defaults and never reads or writes the settings or presets of whoever
-runs the check. It opens no audio stream until Start is pressed.
+runs the check. It opens no audio stream until Start is pressed. Its temp folder (TEMP
+and TMP) is in there too: a one-file build unpacks itself there and removes that copy
+only when it exits on its own, which an app ended by the check never does. The check
+removes the whole folder afterwards.
 
 Windows only, and it needs a desktop to show the window on: a signed-in session, as on
 the GitHub Windows runners. It exits with 1, saying why, when a check fails.
@@ -29,6 +32,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,6 +59,9 @@ SETTLE_SECONDS = 3.0
 
 # How often the desktop is looked at while waiting, in seconds.
 POLL_SECONDS = 0.5
+
+# How many times the check's folder is removed before it gives up, POLL_SECONDS apart.
+REMOVE_TRIES = 10
 
 
 def project_version(root: Path = ROOT) -> str:
@@ -186,6 +193,24 @@ def end(process: subprocess.Popen) -> None:
         process.wait()
 
 
+def remove(folder: Path) -> None:
+    """Remove the check's folder, and say so if it cannot.
+
+    The files of a program ended by force can stay locked for a moment after it has
+    gone, so it tries again for a few seconds. A folder left behind says nothing about
+    the executable, so it is not a failed check.
+    """
+    for _ in range(REMOVE_TRIES):
+        try:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(POLL_SECONDS)
+    print(f"Could not remove {folder}; delete it by hand.", file=sys.stderr)
+
+
 def wait_for_window(process: subprocess.Popen, title: str, timeout: float, before: set[str]) -> str | None:
     """Why the program did not show a window titled `title` and keep it up, or None if it did."""
     deadline = time.monotonic() + timeout
@@ -227,18 +252,27 @@ def start_and_wait(
             None,
         )
 
-    # Never let the program drop the temporary folder's removal into an error: on
-    # Windows a file it held may take a moment to be let go after it is ended.
-    with tempfile.TemporaryDirectory(prefix="openvchange-check-", ignore_cleanup_errors=True) as appdata:
+    folder = Path(tempfile.mkdtemp(prefix="openvchange-check-"))
+    try:
+        appdata = folder / "AppData"
+        temp = folder / "Temp"
+        appdata.mkdir()
+        temp.mkdir()
         # Qt's offscreen platform, which the tests select, shows no window to look for.
         env = {name: value for name, value in os.environ.items() if name.upper() != "QT_QPA_PLATFORM"}
         # A settings folder of its own: defaults, and nothing of the user's read or written.
-        env["APPDATA"] = appdata
+        env["APPDATA"] = str(appdata)
+        # A one-file build unpacks itself into a folder under the temp folder and removes
+        # it only when it exits on its own. Ended by force, it would leave a copy of the
+        # app in the user's temp folder on every run; here it goes with the rest.
+        env["TEMP"] = env["TMP"] = str(temp)
         process = subprocess.Popen(command, env=env)
         try:
             return wait_for_window(process, title, timeout, before), process
         finally:
             end(process)
+    finally:
+        remove(folder)
 
 
 # --- command line ------------------------------------------------------------------------

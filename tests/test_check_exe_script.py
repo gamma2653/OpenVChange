@@ -122,18 +122,38 @@ def test_a_program_that_exits_without_its_window_is_reported(check_exe):
 
 
 @windows_only
-def test_the_program_gets_an_empty_settings_folder_and_a_real_display(check_exe):
+def test_the_program_gets_an_empty_settings_folder_a_temp_folder_and_a_real_display(check_exe):
     # conftest.py selects Qt's offscreen platform for the tests, so this also shows that
     # the check takes it away. The program exits with 0 only if all of it holds.
     script = (
-        "import os, sys; appdata = os.environ['APPDATA']; "
+        "import os, sys; appdata = os.environ['APPDATA']; temp = os.environ['TEMP']; "
+        "folder = os.path.dirname(appdata); "
         "ok = 'QT_QPA_PLATFORM' not in os.environ "
-        "and os.path.basename(appdata).startswith('openvchange-check-') "
-        "and os.path.isdir(appdata) and not os.listdir(appdata); "
+        "and os.path.basename(folder).startswith('openvchange-check-') "
+        "and os.path.isdir(appdata) and not os.listdir(appdata) "
+        "and os.environ['TMP'] == temp and os.path.dirname(temp) == folder and os.path.isdir(temp); "
         "sys.exit(0 if ok else 5)"
     )
     problem, _ = check_exe.start_and_wait([sys.executable, "-c", script], NO_SUCH_WINDOW, 30)
     assert problem == "It exited with code 0 without showing its window."
+
+
+@windows_only
+def test_what_a_program_ended_by_the_check_unpacked_is_removed(check_exe, tmp_path):
+    # A one-file build unpacks itself into its temp folder and is ended before it can
+    # remove that copy. The program says where its folder is, then waits to be ended.
+    told = tmp_path / "folder.txt"
+    script = (
+        "import os, pathlib, sys, time; temp = pathlib.Path(os.environ['TEMP']); "
+        "(temp / '_MEI1').mkdir(); (temp / '_MEI1' / 'app.dll').write_text('held'); "
+        "pathlib.Path(sys.argv[1]).write_text(str(temp.parent)); time.sleep(120)"
+    )
+    problem, process = check_exe.start_and_wait([sys.executable, "-c", script, str(told)], NO_SUCH_WINDOW, 10)
+    assert problem.startswith("It showed no window")
+    assert process.returncode is not None
+    folder = Path(told.read_text())
+    assert folder.name.startswith("openvchange-check-")
+    assert not folder.exists()
 
 
 @windows_only
