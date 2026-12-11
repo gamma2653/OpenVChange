@@ -318,7 +318,8 @@ def test_starting_on_the_device_shown_in_place_of_a_missing_one_makes_it_the_cho
         ('{"show_all_devices": "yes"}', 'the file is damaged: "show_all_devices" is not true or false'),
         ('{"effects_shortcut": 5, "preset": {"gain": 5}}', 'the file is damaged: "effects_shortcut" is not text'),
         ('{"preset": {"gain": "loud"}}', "'gain' must be a whole number, not the text \"loud\""),
-        ('{"preset": [1, 2]}', "the file does not contain a preset"),
+        ('{"preset": [1, 2]}', 'the file is damaged: "preset" is not a JSON object'),
+        ('{"preset": null}', 'the file is damaged: "preset" is not a JSON object'),
     ],
 )
 def test_unusable_settings_are_reported_and_defaults_are_used(qapp, settings_path, content, reason):
@@ -668,6 +669,7 @@ def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, set
         ({"routes": [{"shortcut": 5}]}, 'the "shortcut" of route 1 is not text'),
         ({"routes": [{}, {"shortcut": {"key": "E"}}]}, 'the "shortcut" of route 2 is not text'),
         ({"effects_shortcut": True}, '"effects_shortcut" is not text'),
+        ({"preset": "gain"}, '"preset" is not a JSON object'),
         ({"routes": [{"name": 5}]}, 'the "name" of route 1 is not text'),
         ({"routes": [{}, {"preset": [1, 2]}]}, 'the "preset" of route 2 is not a JSON object'),
     ],

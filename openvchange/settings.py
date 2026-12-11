@@ -114,7 +114,8 @@ def routes(data: dict) -> list[dict]:
     The shortcut is text (Qt's portable form), or absent or null for none. A device that
     is not text is left to the window, which counts it as not found.
     Settings from before there were routes name one input device, one output device,
-    one shortcut (`effects_shortcut`), and one preset; they give one route.
+    one shortcut (`effects_shortcut`), and one preset (`preset`, checked as a route's
+    is); they give one route.
 
     Raises DamagedSettings if the file says something else than this. Its message says
     which value of which route is wrong, for the status line.
@@ -122,6 +123,8 @@ def routes(data: dict) -> list[dict]:
     if "routes" not in data:
         if not is_text(data.get("effects_shortcut")):
             raise DamagedSettings('the file is damaged: "effects_shortcut" is not text')
+        if not isinstance(data.get("preset", {}), dict):
+            raise DamagedSettings('the file is damaged: "preset" is not a JSON object')
         return [
             {
                 "name": "",
