@@ -1,7 +1,7 @@
 name: CI
 
-# Lint and test every pull request, and main after each merge. Pull requests in a
-# stack trigger this as if they targeted main, so every layer is checked.
+# Lint, test and start the app on every pull request, and main after each merge. Pull
+# requests in a stack trigger this as if they targeted main, so every layer is checked.
 
 on:
   pull_request:
@@ -17,7 +17,13 @@ permissions:
 
 jobs:
   test:
-    name: Lint and test
+    name: Lint and test (Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.10 is the oldest Python pyproject.toml allows, so code that needs a newer one
+        # fails here first. 3.12 is the one releases are built with.
+        python: ["3.10", "3.12"]
     # The app targets Windows, and PyAudio ships ready-made wheels for it.
     runs-on: windows-latest
     defaults:
@@ -35,7 +41,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
 
       - name: Install Poetry
         run: python -m pip install "poetry>=2,<3"
@@ -48,6 +54,11 @@ jobs:
 
       - name: Test
         run: poetry run pytest
+
+      # Starts the app from source as a user would, on the offscreen platform and in a
+      # folder of its own, shows and closes its window, and fails on any error.
+      - name: Smoke check
+        run: poetry run openvchange --smoke
 
   scripts:
     # The Node scripts that version and release the app. The version pull request runs

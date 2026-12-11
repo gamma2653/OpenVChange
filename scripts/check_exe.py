@@ -12,9 +12,10 @@ the version in pyproject.toml. It checks that:
 - started, it shows its main window within the timeout, and is still running a few
   seconds later.
 
-The app has no option to start and quit on its own, so the check starts it as a user
-would, waits for a window with the main window's title, then ends it. A one-file
-build unpacks itself first, which takes a few seconds.
+The app's --smoke option starts and quits on its own, but on Qt's offscreen platform,
+which shows no window. This check starts it as a user would instead, waits for a window
+with the main window's title, then ends it. A one-file build unpacks itself first,
+which takes a few seconds.
 
 The app is started with its settings folder (APPDATA) in a new temporary folder, so it
 starts with its defaults and never reads or writes the settings or presets of whoever

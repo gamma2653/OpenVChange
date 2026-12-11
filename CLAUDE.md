@@ -21,9 +21,10 @@ poetry run pyinstaller openvchange.spec
 # Check the build: its version details, and that it starts and shows its window
 poetry run python scripts/check_exe.py
 
-# Lint and test (both run in CI on every pull request)
+# Lint, test, and start and close the app without a display (all three run in CI on every pull request)
 poetry run ruff check .
 poetry run pytest
+poetry run openvchange --smoke
 
 # Test the Node release scripts (scripts/*.mjs; runs in CI on every pull request)
 npm test
@@ -38,7 +39,7 @@ poetry run python scripts/make_icon.py
 npm run changeset
 ```
 
-CI and release builds use Python 3.12. The locked NumPy (1.26) has no wheels for Python 3.13, so there it is compiled from source, which takes six minutes on the GitHub runners. Moving to Python 3.13 there means upgrading to NumPy 2 first.
+Release builds and the Package workflow use Python 3.12. CI runs lint, the tests and the smoke check on 3.12 and on 3.10, the oldest version `pyproject.toml` allows, so code that needs a newer Python (`tomllib` unguarded, `except*`, `typing.Self`) fails there first. The locked NumPy (1.26) has no wheels for Python 3.13, so there it is compiled from source, which takes six minutes on the GitHub runners. Moving to Python 3.13 there means upgrading to NumPy 2 first.
 
 ## Testing
 
@@ -55,7 +56,7 @@ CI and release builds use Python 3.12. The locked NumPy (1.26) has no wheels for
 ## Packaging
 
 - The tests run from source, so they cannot see a broken executable. `.github/workflows/package.yml` (Package) builds it on `windows-latest`, checks it, and keeps it as the `OpenVChange-exe` artifact. It runs on pull requests that change the spec, `pyproject.toml`, `poetry.lock`, anything under `openvchange/` (the code an import change can break, and the assets) or `scripts/check_exe.py`, and on every push to `main`. If the build comes to depend on another file, add it to those paths
-- `scripts/check_exe.py` checks a build: the file is there, its version details (`VERSION_INFO` in the spec) name the project version, and it starts. The app has no option to start and quit on its own, so the check starts the exe, waits for a visible window titled `WINDOW_TITLE`, checks it is still up `SETTLE_SECONDS` later, and ends the process tree. `WINDOW_TITLE` must equal `MainWindow`'s title; a test fails if they part
+- `scripts/check_exe.py` checks a build: the file is there, its version details (`VERSION_INFO` in the spec) name the project version, and it starts. `--smoke` starts and quits on its own, but on Qt's offscreen platform, which shows no window, so the check starts the exe as a user would instead, waits for a visible window titled `WINDOW_TITLE`, checks it is still up `SETTLE_SECONDS` later, and ends the process tree. `WINDOW_TITLE` must equal `MainWindow`'s title; a test fails if they part
 - It starts the app with `APPDATA` pointed at a new temporary folder (defaults, nothing of the user's read or written), `TEMP`/`TMP` pointed at another folder beside it, and without `QT_QPA_PLATFORM`, since the offscreen platform shows no window. A one-file build unpacks itself under `TEMP` and removes that copy only when it exits on its own, which an app ended by `taskkill /F` never does; the check removes its whole folder afterwards (`remove()`, retried while the ended app's files are still locked). It therefore needs a desktop, which the GitHub Windows runners have
 - `release.yml` runs the same check after the build and before it publishes
 
@@ -83,6 +84,8 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - While audio runs, `watch_streams()` (every `STREAM_CHECK_MS`, `stream_watch`) shows each route's dropouts and calls `check_streams()`
 - A lost stream (`stream_lost`) stops the streams but leaves the window as if running. `on_stream_lost()` records each side of every route by identity and channel (`reconnect_wanted`). `try_reconnect()` runs every `RECONNECT_MS`, at most `RECONNECT_ATTEMPTS` times, and at once on a device change; that extra try restarts the timer and does not count, so the wait is never cut short. It refreshes, puts each list back on its device, and starts only when every route has its own devices back: a list that selected another device in place of a lost one never starts audio. Stop gives up waiting: it looks once more (`find_chosen_devices()`), so each list is back on the chosen device wherever that is listed, and names those that are not. While waiting, `save_settings()` remembers the chosen devices (`reconnect_wanted`), not what a list shows in their place. `audio_active()` (running or waiting) is what keeps the tab crosses locked
 - `device_watch` (`DeviceWatcher`) reports devices plugged in or removed. While stopped, `on_devices_changed()` rescans and names what changed (`rescan_devices()`). While running it waits for Stop or an audio error (`devices_changed`; both go through `stop_and_look()`, which names what changed). While waiting for a lost device it tries to reconnect at once
+- `main()` reads the command line with `parse_args()`. `--smoke` is OpenVChange's only option; everything it does not know is passed on to `QApplication` (Qt's `-style`, `-platform` and so on). It starts the log, builds the app (`make_application()`), then takes the single-copy lock (`take_instance_lock()`, see `instance.py`) before the window reads settings or opens PortAudio, and gives it back in a `finally`, so a window that fails to build leaves no lock file. A second copy prints the message to stderr (`tell_already_running()`), shows it in a message box unless the platform shows nothing (`HEADLESS_PLATFORMS`: the box would wait forever there), and exits with 1
+- `smoke()` (`--smoke`) is the start-up check CI runs: Qt's offscreen platform unless `QT_QPA_PLATFORM` is set, a temporary folder of its own for settings, presets, the log and the lock, and no audio stream. It checks that the lock refuses a second holder (`check_instance_lock()`), builds, shows and runs the window for `SMOKE_MS`, closes it, and builds it again from what it saved (`check_window()`). A problem, an exception, or an error nothing handled (through `UnhandledErrors.report`) makes it print `Smoke check failed: ...` and return 1. Print through `say()`: the packaged app has no console, so `sys.stdout` is `None` there
 
 **`openvchange/route_panel.py`** - One route's tabs
 - `RoutePanel`: the Main, Dynamics, and Advanced Settings tabs of one route. Every control acts on the route's own `EffectsChain`, the meters show its own levels, and it has its own `GlobalHotkey`. `preset_controls()` maps each preset key to its control and is the single list that saving, loading, and checking all use. A new setting only needs an entry there
@@ -167,6 +170,11 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - `UnhandledErrors` logs every exception nothing caught: `sys.excepthook` (which is where Qt sends one raised in a slot) and `threading.excepthook`. Main-thread ones go on to `report` (`MainWindow.report_unhandled()`). The previous hooks still run while `sys.stderr` exists
 - Only `main()` starts the log. Tests never do, except `tests/test_logs.py`, which stops it after each test and puts the excepthooks back by hand (not with monkeypatch: pytest has a thread hook of its own around each test)
 - What reaches the log: every status-line message (`StatusLine.setText()`, once when repeated), the startup line and the device list (`MainWindow.log_devices()`, also at each rescan), audio start and stop with the rate and devices (`AudioProcessor.start()`/`stop()`), device changes, each reconnect attempt, and every warning and exception logged elsewhere
+
+**`openvchange/instance.py`** - One copy at a time
+- `InstanceLock` holds a `QLockFile`, `openvchange.lock` beside `settings.json`, for the whole session. A second copy gets `AlreadyRunning`, whose message is for the user and names the holder's process where the file does. A lock that cannot be made raises `LockError`; the app then runs without the guard, as it runs without a log
+- The stale time is 0, because the lock is held for hours: the age of the file says nothing. Qt takes over a file whose process is gone or belongs to another program (on Linux and macOS also one written before the last boot; Windows gives Qt no boot id). It never takes over a file that names no process (`holder()` is None, as after a power cut). On Windows it also never takes over one whose process number went, after a restart, to another process of the same program (python.exe from source). So whenever Qt refuses, `acquire()` tries `removeStaleLockFile()`. That fails while a running copy keeps the file open: on Windows Qt opens it without delete sharing, elsewhere it holds a `flock`. So only a file left behind goes
+- Tests take the lock twice in the test process for a second copy, and use another Python process (`tests/test_instance.py`) for a copy that runs and for one that crashed (`os._exit`, which leaves the file behind). A reused process number is tested with a lock file Qt wrote for the test process, copied where nobody holds it
 
 **`openvchange/resources.py`** and **`openvchange/assets/`** - Files that ship with the app
 - The icon is drawn by `scripts/make_icon.py`; the files in `assets/` are its output and are committed. A test fails if they no longer match the drawing

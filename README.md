@@ -154,6 +154,12 @@ If the folder cannot be written, the app runs without a log: the button is greye
 
 Run from source with `poetry run openvchange`, the app writes the same log, and errors nothing caught are also printed in the console. Other warnings and errors go only to the log.
 
+### One copy at a time
+
+OpenVChange runs once per user. Started again while it runs, it says that it is already running, with the number of its process, and the second copy closes without touching your settings, presets or devices (it only notes in the log that it did not start): two copies would each save their settings when closed, and the one closed last would undo what was changed in the other. If the window cannot be found, look for it on the taskbar, or end OpenVChange in Task Manager. Started from a console, the second copy also prints the message there; without a display (Qt's `offscreen` or `minimal` platform) it only prints it, since a message box there could never be closed.
+
+While it runs, it holds `openvchange.lock` beside `settings.json`, and removes it when it closes. One left behind by a crash or a power cut is not in the way: the next start finds that no running copy holds it, and takes it over, also when the process number it names now belongs to another program. If the settings folder cannot be written, the app starts anyway, without this guard.
+
 ## Building a Standalone Executable
 
 PyInstaller is included as a dev dependency. To produce a self-contained Windows build that does not require Python:
@@ -183,11 +189,16 @@ On GitHub, the **Package** workflow (`.github/workflows/package.yml`) builds and
 poetry install --with dev
 poetry run ruff check .   # lint
 poetry run pytest         # test
+poetry run openvchange --smoke   # start the app without a display, check it, and close it
 poetry run python scripts/benchmark.py   # time the effects against the real-time budget
 npm test                  # test the release scripts (Node 22.11+; nothing to install)
 ```
 
-The tests run without a display and never open a real audio device, so they are safe to run anywhere. Lint, the tests, and the tests of the release scripts run in CI on every pull request.
+The tests run without a display and never open a real audio device, so they are safe to run anywhere.
+
+`--smoke` starts the app as a user would, but without a display (Qt's offscreen platform, unless `QT_QPA_PLATFORM` names another) and without waiting for input. It works in a temporary folder of its own, so your settings, presets and log are neither read nor changed, and it can run while the app is open. It checks that a second copy would be refused, builds and shows the window, lets it run for half a second, closes it, and builds it again from the settings it saved. It opens no audio stream. It exits with 0 when all went well; otherwise it prints what failed and exits with 1.
+
+Lint, the tests and the smoke check run in CI on every pull request, on Python 3.10 (the oldest the project supports) and 3.12 (the one releases are built with). The tests of the release scripts run there too.
 
 ## Releasing
 
