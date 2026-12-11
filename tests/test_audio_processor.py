@@ -636,6 +636,49 @@ def test_a_refresh_that_cannot_start_portaudio_says_why_and_lists_nothing():
     p.shut_down()  # nothing left to release, and no error
 
 
+def test_portaudio_that_cannot_be_started_at_launch_lists_nothing_and_says_why():
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    p = AudioProcessor()
+
+    assert p.pa is None
+    assert p.portaudio_problem == "PortAudio could not be started (Unanticipated host error)"
+    assert p.list_devices(all_host_apis=True) == []
+    p.routes[0].input_device = MIC
+    p.routes[0].output_device = SPEAKERS
+    with pytest.raises(AudioStartError, match="PortAudio could not be started"):
+        p.start()
+    assert not p.running
+    p.shut_down()  # nothing to release, and no error
+
+
+def test_a_refresh_after_portaudio_failed_at_launch_finds_the_devices():
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+    p = AudioProcessor()
+    FakePyAudio.init_error = None
+
+    p.refresh_devices()
+
+    assert p.portaudio_problem is None
+    assert len(p.list_devices(all_host_apis=True)) == len(DEFAULT_DEVICES)
+    p.routes[0].input_device = MIC
+    p.routes[0].output_device = SPEAKERS
+    p.start()
+    assert p.running
+    p.shut_down()
+
+
+def test_a_refresh_that_fails_keeps_its_reason():
+    p = AudioProcessor()
+    assert p.portaudio_problem is None
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    with pytest.raises(DeviceScanError):
+        p.refresh_devices()
+
+    assert p.portaudio_problem == "PortAudio could not be started (Unanticipated host error)"
+
+
 def test_the_next_refresh_after_a_failed_one_finds_the_devices_again():
     p = AudioProcessor()
     FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
