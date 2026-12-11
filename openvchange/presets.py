@@ -154,17 +154,31 @@ def decode(data: bytes) -> str:
     return data.decode("utf-8-sig")
 
 
+def write_through(path: str | Path, text: str) -> None:
+    """Write a text file as UTF-8, and return only once it is on the disk. Raises OSError.
+
+    The files of the app are written under another name and then moved into place. Without
+    the wait, the move can reach the disk before what was written: after a power cut or a
+    crash of the system, the file in place would then be empty or hold zeros, and the one
+    it replaced would be gone.
+    """
+    with open(path, "w", encoding="utf-8") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+
+
 def save(path: str | Path, preset: Mapping[str, Value]) -> None:
     """Write a preset file. Raises PresetError if it cannot be written.
 
-    The file is written under another name and then moved into place, so a failure half
-    way through (a full disk, a file another program holds open) leaves a preset that was
-    already there intact.
+    The file is written under another name, waited for until it is on the disk, and then
+    moved into place, so a failure half way through (a full disk, a file another program
+    holds open, a power cut) leaves a preset that was already there intact.
     """
     path = Path(path)
     partial = path.with_name(path.name + ".part")
     try:
-        partial.write_text(json.dumps(dict(preset), indent=2) + "\n", encoding="utf-8")
+        write_through(partial, json.dumps(dict(preset), indent=2) + "\n")
         partial.replace(path)
     except OSError as e:
         try:

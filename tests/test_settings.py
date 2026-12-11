@@ -1,9 +1,11 @@
 """Settings remembered between launches."""
 
 import json
+import os
 import sys
 
 import pytest
+from PySide6.QtCore import SIGNAL
 from PySide6.QtGui import QKeySequence
 
 from openvchange import settings
@@ -91,6 +93,31 @@ def test_failed_save_keeps_the_previous_settings(tmp_path, monkeypatch):
     monkeypatch.undo()
     assert settings.load(path) == {"preset": {"gain": 1}}
     assert [p.name for p in tmp_path.iterdir()] == ["settings.json"]  # no settings.json.part left
+
+
+def test_the_settings_are_on_the_disk_before_they_replace_the_file(tmp_path, monkeypatch):
+    # Otherwise a power cut could leave the move done and the file empty.
+    path = tmp_path / "settings.json"
+    settings.save(path, {"preset": {"gain": 1}})
+    events = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        events.append("fsync")
+        real_fsync(fd)
+
+    def replace(source, target):
+        events.append("replace")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    settings.save(path, {"preset": {"gain": 2}})
+    monkeypatch.undo()
+
+    assert events == ["fsync", "replace"]
+    assert settings.load(path) == {"preset": {"gain": 2}}
+    assert [p.name for p in tmp_path.iterdir()] == ["settings.json"]
 
 
 def test_default_path_is_per_user_and_named_after_the_app(monkeypatch, tmp_path):
@@ -447,6 +474,50 @@ def test_closing_twice_saves_once(qapp, settings_path):
     assert settings_path.read_text() == saved
 
 
+def test_settings_are_saved_when_windows_ends_the_session(qapp, settings_path):
+    w = MainWindow()
+    w.show()
+    w.route.gain_slider.setValue(6)
+
+    w.on_session_ending(None)
+
+    assert json.loads(settings_path.read_text())["preset"]["gain"] == 6
+    assert w.isVisible()  # the window stays open: the user may still cancel
+    assert not w.closed
+    w.close()
+
+
+def test_the_end_of_the_session_does_not_save_over_a_file_that_could_not_be_read(qapp, settings_path, monkeypatch):
+    content = json.dumps({"preset": {"gain": 5}})
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(content)
+
+    def locked(path):
+        raise SettingsError("the file could not be read (permission denied)")
+
+    readable = settings.load
+    monkeypatch.setattr(settings, "load", locked)
+    w = MainWindow()
+    monkeypatch.setattr(settings, "load", readable)
+    w.route.gain_slider.setValue(3)
+
+    w.on_session_ending(None)
+
+    assert settings_path.read_text() == content
+    w.close()
+
+
+def test_the_window_listens_for_the_end_of_the_session_until_it_closes(qapp):
+    signal = SIGNAL("commitDataRequest(QSessionManager&)")
+    before = qapp.receivers(signal)
+
+    w = MainWindow()
+    assert qapp.receivers(signal) == before + 1
+
+    w.close()
+    assert qapp.receivers(signal) == before
+
+
 def test_an_explicit_settings_path_is_used(qapp, tmp_path, settings_path):
     path = tmp_path / "elsewhere.json"
     w = MainWindow(settings_path=path)
@@ -623,10 +694,102 @@ def test_a_remembered_shortcut_that_is_now_taken_names_its_route(qapp, settings_
     w = MainWindow()
 
     assert w.status_label.text() == (
-        "Status: Stopped (the shortcut Ctrl+Alt+2 of route 2 cannot be used: another application already uses it)"
+        "Status: Stopped (the shortcut Ctrl+Alt+2 of route 2 is kept for the next start, "
+        "but cannot be used now: another application already uses it)"
     )
     assert w.routes[1].hotkey.sequence.isEmpty()
     w.close()
+
+    # Kept, so it is used again once the other application lets it go.
+    assert json.loads(settings_path.read_text())["routes"][1]["shortcut"] == "Ctrl+Alt+2"
+    fake_hotkeys.taken = set()
+
+    w = MainWindow()
+
+    assert w.routes[1].hotkey.sequence == keys("Ctrl+Alt+2")
+    assert w.status_label.text() == "Status: Stopped"
+    w.close()
+
+
+def taken_at_launch(settings_path, fake_hotkeys) -> MainWindow:
+    """A window whose saved shortcut, Ctrl+Alt+2, another application holds when it opens."""
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"routes": [{"shortcut": "Ctrl+Alt+2"}]}))
+    fake_hotkeys.taken = {(MOD_CONTROL | MOD_ALT, ord("2"))}
+    return MainWindow()
+
+
+def test_remove_forgets_a_shortcut_kept_from_the_settings(qapp, settings_path, fake_hotkeys):
+    w = taken_at_launch(settings_path, fake_hotkeys)
+    assert w.route.remove_shortcut_button.isEnabled()
+    assert "Ctrl+Alt+2" in w.route.hotkey_edit.toolTip()
+
+    w.route.remove_shortcut_button.click()
+
+    assert w.status_label.text() == "Status: Shortcut removed"
+    assert not w.route.remove_shortcut_button.isEnabled()
+    assert w.route.hotkey_edit.toolTip() == ""
+    w.close()
+
+    assert json.loads(settings_path.read_text())["routes"][0]["shortcut"] == ""
+
+
+def test_a_shortcut_set_in_place_of_one_kept_from_the_settings_is_saved(qapp, settings_path, fake_hotkeys):
+    w = taken_at_launch(settings_path, fake_hotkeys)
+
+    w.route.set_shortcut(keys("Ctrl+Alt+3"))
+
+    assert w.route.kept_shortcut == ""
+    w.close()
+    assert json.loads(settings_path.read_text())["routes"][0]["shortcut"] == "Ctrl+Alt+3"
+
+
+def test_a_saved_shortcut_that_another_route_has_is_not_kept(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"routes": [{"shortcut": "Ctrl+Alt+1"}, {"shortcut": "Ctrl+Alt+1"}]}))
+
+    w = MainWindow()
+
+    assert w.status_label.text() == (
+        "Status: Stopped (the shortcut Ctrl+Alt+1 of route 2 cannot be used: route 1 already uses it)"
+    )
+    assert not w.routes[1].remove_shortcut_button.isEnabled()
+    w.close()
+
+    assert [route["shortcut"] for route in json.loads(settings_path.read_text())["routes"]] == ["Ctrl+Alt+1", ""]
+
+
+def test_a_saved_shortcut_that_another_route_keeps_is_not_kept_twice(qapp, settings_path, fake_hotkeys):
+    # Kept for both, it would clash at every start, and both would keep it again.
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"routes": [{"shortcut": "Ctrl+Alt+2"}, {"shortcut": "Ctrl+Alt+2"}]}))
+    fake_hotkeys.taken = {(MOD_CONTROL | MOD_ALT, ord("2"))}
+
+    w = MainWindow()
+
+    assert w.status_label.text() == (
+        "Status: Stopped (the shortcut Ctrl+Alt+2 of route 1 is kept for the next start, "
+        "but cannot be used now: another application already uses it; "
+        "the shortcut Ctrl+Alt+2 of route 2 cannot be used: route 1 already keeps it)"
+    )
+    assert w.routes[0].kept_shortcut == "Ctrl+Alt+2"
+    assert w.routes[1].kept_shortcut == ""
+    assert not w.routes[1].remove_shortcut_button.isEnabled()
+    w.close()
+
+    assert [route["shortcut"] for route in json.loads(settings_path.read_text())["routes"]] == ["Ctrl+Alt+2", ""]
+
+
+def test_a_kept_shortcut_that_another_route_takes_is_not_saved_again(qapp, settings_path, fake_hotkeys):
+    w = taken_at_launch(settings_path, fake_hotkeys)
+    w.add_route()
+    fake_hotkeys.taken = set()  # the other application let it go
+
+    w.routes[1].set_shortcut(keys("Ctrl+Alt+2"))
+    w.close()
+
+    # Saved for both, route 1 would take it back at the next start.
+    assert [route["shortcut"] for route in json.loads(settings_path.read_text())["routes"]] == ["", "Ctrl+Alt+2"]
 
 
 @pytest.mark.parametrize(
@@ -704,10 +867,15 @@ def test_a_saved_shortcut_this_version_cannot_read_is_mentioned(qapp, settings_p
 
     w = MainWindow()
 
-    assert w.status_label.text().startswith("Status: Stopped (the shortcut Ctrl+Nonsense cannot be used: ")
+    assert w.status_label.text().startswith(
+        "Status: Stopped (the shortcut Ctrl+Nonsense is kept for the next start, but cannot be used now: "
+    )
     assert w.route.gain_slider.value() == 5
     assert w.route.hotkey.sequence.isEmpty()
     w.close()
+
+    # A newer version may know it: it is saved as it was written.
+    assert json.loads(settings_path.read_text())["routes"][0]["shortcut"] == "Ctrl+Nonsense"
 
 
 def test_a_wrong_value_on_any_route_refuses_the_whole_file(qapp, settings_path):
