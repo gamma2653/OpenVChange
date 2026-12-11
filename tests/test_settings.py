@@ -315,9 +315,11 @@ def test_starting_on_the_device_shown_in_place_of_a_missing_one_makes_it_the_cho
     ("content", "reason"),
     [
         ("{ broken", "the file is damaged"),
-        ('{"show_all_devices": "yes"}', "the file is damaged"),
+        ('{"show_all_devices": "yes"}', 'the file is damaged: "show_all_devices" is not true or false'),
+        ('{"effects_shortcut": 5, "preset": {"gain": 5}}', 'the file is damaged: "effects_shortcut" is not text'),
         ('{"preset": {"gain": "loud"}}', "'gain' must be a whole number, not the text \"loud\""),
-        ('{"preset": [1, 2]}', "the file does not contain a preset"),
+        ('{"preset": [1, 2]}', 'the file is damaged: "preset" is not a JSON object'),
+        ('{"preset": null}', 'the file is damaged: "preset" is not a JSON object'),
     ],
 )
 def test_unusable_settings_are_reported_and_defaults_are_used(qapp, settings_path, content, reason):
@@ -628,18 +630,22 @@ def test_a_remembered_shortcut_that_is_now_taken_names_its_route(qapp, settings_
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "reason"),
     [
-        {"routes": []},
-        {"routes": "all"},
-        {"routes": [5]},
-        {"routes": None},
-        {"routes": [{"input_channel": "left"}]},
-        {"routes": [{"output_channel": -1}]},
-        {"routes": [{"output_channel": True}]},
+        ({"routes": []}, '"routes" is empty'),
+        ({"routes": "all"}, '"routes" is not a list'),
+        ({"routes": [5]}, "route 1 is not a JSON object"),
+        ({"routes": None}, '"routes" is not a list'),
+        ({"routes": [{"input_channel": "left"}]}, 'the "input_channel" of route 1 is not a channel number'),
+        ({"routes": [{"output_channel": -1}]}, 'the "output_channel" of route 1 is not a channel number'),
+        ({"routes": [{"output_channel": True}]}, 'the "output_channel" of route 1 is not a channel number'),
+        ({"routes": [{"shortcut": 5}]}, 'the "shortcut" of route 1 is not text'),
+        ({"routes": [{}, {"shortcut": ["Ctrl", "E"]}]}, 'the "shortcut" of route 2 is not text'),
+        ({"routes": [{}, {}, {"shortcut": False}]}, 'the "shortcut" of route 3 is not text'),
+        ({"routes": [{"preset": None}]}, 'the "preset" of route 1 is not a JSON object'),
     ],
 )
-def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, settings_path, change):
+def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, settings_path, change, reason):
     saved = {"show_all_devices": True, "preset": {"gain": 5}, "routes": [{"preset": {"gain": 5}}], **change}
     settings_path.parent.mkdir(parents=True)
     settings_path.write_text(json.dumps(saved))
@@ -647,11 +653,60 @@ def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, set
     w = MainWindow()
 
     assert w.status_label.text() == (
-        "Status: Your saved settings could not be restored: the file is damaged. It was kept as settings.json.bad"
+        f"Status: Your saved settings could not be restored: the file is damaged: {reason}. "
+        "It was kept as settings.json.bad"
     )
+    assert w.route.hotkey.backend.registered == {}
     assert w.route.gain_slider.value() == 0
     assert not w.show_all_devices
     assert len(w.routes) == 1
+    w.close()
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        ({"routes": [{"shortcut": 5}]}, 'the "shortcut" of route 1 is not text'),
+        ({"routes": [{}, {"shortcut": {"key": "E"}}]}, 'the "shortcut" of route 2 is not text'),
+        ({"effects_shortcut": True}, '"effects_shortcut" is not text'),
+        ({"preset": "gain"}, '"preset" is not a JSON object'),
+        ({"routes": [{"name": 5}]}, 'the "name" of route 1 is not text'),
+        ({"routes": [{}, {"preset": [1, 2]}]}, 'the "preset" of route 2 is not a JSON object'),
+    ],
+)
+def test_settings_routes_names_what_is_wrong_and_where(data, reason):
+    with pytest.raises(DamagedSettings) as refused:
+        settings.routes(data)
+    assert str(refused.value) == f"the file is damaged: {reason}"
+
+
+def test_a_shortcut_may_be_left_out_or_null():
+    found = settings.routes({"routes": [{}, {"shortcut": None}, {"shortcut": "Ctrl+Alt+1"}]})
+    assert [route["shortcut"] for route in found] == [None, None, "Ctrl+Alt+1"]
+    assert settings.routes({"effects_shortcut": None})[0]["shortcut"] is None
+
+
+def test_a_null_shortcut_restores_the_route_without_one(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"routes": [{"shortcut": None, "preset": {"gain": 5}}]}))
+
+    w = MainWindow()
+
+    assert w.status_label.text() == "Status: Stopped"
+    assert w.route.gain_slider.value() == 5
+    assert w.route.hotkey.sequence.isEmpty()
+    w.close()
+
+
+def test_a_saved_shortcut_this_version_cannot_read_is_mentioned(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"routes": [{"shortcut": "Ctrl+Nonsense", "preset": {"gain": 5}}]}))
+
+    w = MainWindow()
+
+    assert w.status_label.text().startswith("Status: Stopped (the shortcut Ctrl+Nonsense cannot be used: ")
+    assert w.route.gain_slider.value() == 5
+    assert w.route.hotkey.sequence.isEmpty()
     w.close()
 
 
@@ -662,7 +717,8 @@ def test_a_wrong_value_on_any_route_refuses_the_whole_file(qapp, settings_path):
     w = MainWindow()
 
     assert w.status_label.text() == (
-        "Status: Your saved settings could not be restored: 'gain' must be a whole number, not the text \"loud\". "
+        "Status: Your saved settings could not be restored: "
+        "route 2: 'gain' must be a whole number, not the text \"loud\". "
         "It was kept as settings.json.bad"
     )
     assert len(w.routes) == 1

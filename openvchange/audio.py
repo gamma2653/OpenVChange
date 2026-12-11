@@ -23,6 +23,10 @@ class AudioStartError(Exception):
     """The audio streams could not be started. The message is meant to be shown to the user."""
 
 
+class DeviceScanError(Exception):
+    """PortAudio could not be started again to look for devices. The message is meant for the user."""
+
+
 @dataclass(frozen=True)
 class Device:
     """An audio device as PortAudio lists it."""
@@ -204,25 +208,41 @@ class AudioProcessor(QObject):
         By default only WASAPI devices are listed, since that is the low-latency
         interface on Windows and the same hardware shows up once per interface. Where
         there is no WASAPI, everything is listed.
+
+        Nothing is listed while PortAudio could not be started (`refresh_devices()`), or
+        when it cannot count the devices. A device it cannot describe (one going away
+        while the list is read) is left out. Either is logged.
         """
-        host_apis = [str(self.pa.get_host_api_info_by_index(i)["name"]) for i in range(self.pa.get_host_api_count())]
+        if self.pa is None:
+            return []
+        try:
+            host_apis = [
+                str(self.pa.get_host_api_info_by_index(i)["name"]) for i in range(self.pa.get_host_api_count())
+            ]
+            count = self.pa.get_device_count()
+        except (OSError, ValueError) as e:  # how PyAudio reports a PortAudio error
+            logger.warning("PortAudio could not list the devices: %s", describe(e))
+            return []
         wasapi = next((i for i, name in enumerate(host_apis) if "WASAPI" in name), None)
 
         devices = []
-        for index in range(self.pa.get_device_count()):
-            info = self.pa.get_device_info_by_index(index)
-            host_api = int(info["hostApi"])
-            if not all_host_apis and wasapi is not None and host_api != wasapi:
-                continue
-            devices.append(
-                Device(
+        for index in range(count):
+            try:
+                info = self.pa.get_device_info_by_index(index)
+                host_api = int(info["hostApi"])
+                found = Device(
                     index=index,
                     name=str(info["name"]),
                     host_api=host_apis[host_api] if 0 <= host_api < len(host_apis) else "",
                     input_channels=int(info["maxInputChannels"]),
                     output_channels=int(info["maxOutputChannels"]),
                 )
-            )
+            except (OSError, ValueError) as e:  # PortAudio's error, or a value that is not a number
+                logger.warning("Leaving out device %d, which PortAudio could not describe: %s", index, describe(e))
+                continue
+            if not all_host_apis and wasapi is not None and host_api != wasapi:
+                continue
+            devices.append(found)
         return devices
 
     def shut_down(self) -> None:
@@ -237,14 +257,26 @@ class AudioProcessor(QObject):
 
         PortAudio only scans when it starts up, so it is shut down and started again.
         That invalidates every device index, and cannot be done while a stream is open.
+
+        Raises DeviceScanError if PortAudio cannot be started again. Nothing is listed
+        then, and nothing can start, until a later refresh succeeds: each one tries again.
         """
         if self.running or self.streams:
             raise RuntimeError("devices cannot be refreshed while audio is running")
-        self.pa.terminate()
-        self.pa = pyaudio.PyAudio()
         for route in self.routes:
             route.input_device = None
             route.output_device = None
+        previous, self.pa = self.pa, None
+        if previous is not None:
+            try:
+                previous.terminate()
+            except Exception:  # starting again is still worth a try
+                logger.exception("Could not shut PortAudio down before looking for devices again")
+        try:
+            self.pa = pyaudio.PyAudio()
+        except Exception as e:  # PortAudio raises several unrelated types
+            logger.exception("Could not start PortAudio again to look for devices")
+            raise DeviceScanError(f"PortAudio could not be started ({describe(e)})") from e
 
     def supports(self, device: int, is_input: bool, channels: int, rate: int) -> bool:
         """Whether a device can be opened with this many channels at this sample rate."""
@@ -488,6 +520,8 @@ class AudioProcessor(QObject):
     def start(self) -> None:
         """Start audio processing. Raises AudioStartError if a stream cannot be started."""
         self.stop()
+        if self.pa is None:
+            raise AudioStartError("No devices are listed: PortAudio could not be started. Press Refresh to try again.")
         if any(r.input_device is None or r.output_device is None for r in self.routes):
             raise AudioStartError("Select an input and an output device first.")
 

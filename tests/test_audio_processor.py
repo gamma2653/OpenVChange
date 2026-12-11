@@ -4,8 +4,8 @@ import numpy as np
 import pyaudio
 import pytest
 
-from openvchange.audio import AudioProcessor, AudioStartError, Levels
-from tests.fakes import WASAPI, FakePyAudio, device
+from openvchange.audio import AudioProcessor, AudioStartError, DeviceScanError, Levels
+from tests.fakes import DEFAULT_DEVICES, WASAPI, FakePyAudio, device
 from tests.helpers import rms, sine, to_pcm
 
 # --- streams ---------------------------------------------------------------------
@@ -618,6 +618,75 @@ def test_refresh_is_refused_while_running():
     with pytest.raises(RuntimeError, match="while audio is running"):
         p.refresh_devices()
     assert not p.pa.terminated
+
+
+def test_a_refresh_that_cannot_start_portaudio_says_why_and_lists_nothing():
+    p = AudioProcessor()
+    first = p.pa
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    with pytest.raises(DeviceScanError, match=r"^PortAudio could not be started \(Unanticipated host error\)$"):
+        p.refresh_devices()
+
+    assert first.terminated
+    assert p.pa is None
+    assert p.list_devices(all_host_apis=True) == []
+    with pytest.raises(AudioStartError, match="PortAudio could not be started"):
+        p.start()
+    p.shut_down()  # nothing left to release, and no error
+
+
+def test_the_next_refresh_after_a_failed_one_finds_the_devices_again():
+    p = AudioProcessor()
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+    with pytest.raises(DeviceScanError):
+        p.refresh_devices()
+    FakePyAudio.init_error = None
+
+    p.refresh_devices()
+
+    assert len(p.list_devices(all_host_apis=True)) == len(DEFAULT_DEVICES)
+    p.routes[0].input_device = MIC
+    p.routes[0].output_device = SPEAKERS
+    p.start()
+    assert p.running
+    p.shut_down()
+
+
+def test_a_refresh_starts_portaudio_again_even_when_shutting_it_down_fails(monkeypatch):
+    p = AudioProcessor()
+    first = p.pa
+
+    def refuse():
+        raise OSError("Internal PortAudio error", -9986)
+
+    monkeypatch.setattr(first, "terminate", refuse)
+
+    p.refresh_devices()
+
+    assert p.pa is not first
+    assert len(p.list_devices(all_host_apis=True)) == len(DEFAULT_DEVICES)
+
+
+def test_a_device_portaudio_cannot_describe_is_left_out():
+    FakePyAudio.devices = [device("Going away", WASAPI, inputs=1, outputs=0, unreadable=True), *DEFAULT_DEVICES]
+    p = AudioProcessor()
+
+    listed = p.list_devices(all_host_apis=True)
+
+    assert [d.name for d in listed] == [d["name"] for d in DEFAULT_DEVICES]
+    assert [d.index for d in listed] == [1, 2, 3, 4, 5]
+
+
+def test_devices_that_cannot_be_counted_are_not_listed(monkeypatch):
+    p = AudioProcessor()
+
+    def refuse():
+        raise OSError("Internal PortAudio error", -9986)
+
+    monkeypatch.setattr(p.pa, "get_device_count", refuse)
+
+    assert p.list_devices() == []
 
 
 def test_shut_down_releases_portaudio_once():

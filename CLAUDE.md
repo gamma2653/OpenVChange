@@ -79,6 +79,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - A route may have a name (`panel.route_name`, empty for none), set by double-clicking its tab (`rename_route()`; `clean_route_name()` keeps it on one line and at most `ROUTE_NAME_MAX` characters). Tabs show `route_title()` (the name or `Route N`), and messages refer to a route with `route_label()` (`route "Name"` or `route N`). A new route starts unnamed. The tab text doubles every `&`, which Qt would otherwise take for a keyboard shortcut
 - Add Route, in the corner of the tab bar, adds a route like the one shown with an output no route uses yet. The cross on a tab removes its route; the last one keeps no cross. Both are locked while audio runs
 - Show all devices and Refresh are on every route's Main tab but are one setting and one action for all of them; the window handles both
+- Every look for devices goes through `look_for_devices()`, which calls `AudioProcessor.refresh_devices()`. If PortAudio cannot be started (`DeviceScanError`), nothing is listed, `scan_problem` holds why, and the notes of Refresh, a rescan and a reconnect attempt begin with it. Each chosen device is then remembered as one that went away, so the next look that works selects it again. While waiting for a lost device, the status line says the look failed
 - A device list whose selected device is no longer listed selects the first device in its place (that is what `QComboBox` does). `populate_devices()` returns a note for each, and Refresh and the device filter put them in the status line. Refresh and every rescan go through `relist_devices()`, which remembers the chosen device (`stand_ins`, per `DevicePicker`) and selects it again once it is listed, while the list still shows what replaced it. Giving up a wait for a lost device remembers the same way (`stop_audio()`), and so does a saved device that is not listed at launch (`restore_settings()`, named with `device_label()`; a device that is listed but lacks the saved channel is not remembered). A start forgets them all, since starting on what a list shows makes it the choice. `save_settings()` saves the remembered device in place of a stand-in that is still shown
 - Levels reach the window through the event queue, so some arrive after Stop; `update_level_meters()` drops them while audio is not running, or the meters would stay lit
 - While audio runs, `watch_streams()` (every `STREAM_CHECK_MS`, `stream_watch`) shows each route's dropouts and calls `check_streams()`
@@ -94,6 +95,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - A new panel pushes every control's value to its route once (`push_settings()`), since a control only reports a value that changes
 - A row shows a new child widget at once (`row.show()`), because Qt would otherwise do so later and the height of the list is computed right away
 - The shortcut field has no clear button of its own: Qt's empties the field without emitting `editingFinished`, so the shortcut stayed registered. **Remove** (`remove_shortcut_button`) takes it away
+- The shortcut field is a `widgets.ShortcutEdit`, which records Shift with a digit as that digit (see `hotkey.py`)
 
 **`openvchange/audio.py`** - Audio streaming
 - `AudioProcessor`: Qt QObject with callback-based PyAudio streaming
@@ -106,6 +108,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Converts 16-bit PCM to float and back, emits the level meter signal per route, and handles the bypass of each route
 - A device is opened with one channel when no channel of it is picked, and with all of its channels otherwise, or when it refuses one (`stream_channels()`). PyAudio takes a single channel count per stream, which is why picking a channel rules out the full-duplex stream
 - Owns the only `PyAudio` instance (`.pa`). PortAudio scans for devices once, when its first instance is created, and further instances share that scan. Creating a second instance therefore finds nothing new; `refresh_devices()` shuts PortAudio down and starts it again, which is only possible while no stream is open
+- When PortAudio cannot be started again, `refresh_devices()` leaves `.pa` as None and raises `DeviceScanError` (a message for the status line). Until a later refresh works, `list_devices()` lists nothing and `start()` raises `AudioStartError`. `list_devices()` never raises: it lists nothing when the devices cannot be counted, and leaves out a device PortAudio cannot describe, logging either
 - Device indexes change on every refresh. Identify a device by `Device.identity` (name and host API) whenever it has to be found again
 
 **`openvchange/routing.py`** - Between devices
@@ -136,6 +139,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 **`openvchange/widgets.py`** - Widgets that Qt does not provide
 - `LevelMeter`: a peak meter on a decibel scale with peak hold and a clip light. Its drawing is tested by rendering it and reading pixels
 - `PresetList`: a `QComboBox` that emits `about_to_open` before its popup opens, so the window can read the presets folder again
+- `ShortcutEdit`: the shortcut field. A `QKeySequenceEdit` limited to one combination that records Shift with a digit key as that digit (`hotkey.shifted_digit()`), then emits `editingFinished` as Qt does once its one combination is in
 - `StatusLine`: the window's status line. Plain text, never markup, and `setText()` puts the whole message in the tooltip too, so a long message can be read and the tooltip never shows an earlier one. It also logs each message, once while it is repeated as it stands
 
 **`openvchange/presets.py`** - Preset files
@@ -156,7 +160,8 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - `GlobalHotkey` registers one shortcut with `RegisterHotKey` for the GUI thread and hears about presses through a native event filter. No window handle is involved. Each instance takes an id of its own (`HOTKEY_ID` and up, given back on `close()`), so every route can have a shortcut
 - `set_sequence()` gives the old shortcut back before it registers the new one. If the new one is refused it takes the old one back; if that is refused too, the error says no shortcut is in use, and `sequence` is empty
 - No shortcut is set by default: Ctrl+Alt plus a letter types a character on many keyboard layouts, and any default could clash with another application
-- Tests replace the backend with a fake (`tests/conftest.py`). Presses are tested by posting the real `WM_HOTKEY` message to the thread. Never simulate key presses in a test: they would go to whatever has the focus on the machine running the tests
+- Qt records the character a key types, so Shift with a digit key comes out as a symbol (Ctrl+Shift+1 as Ctrl+! on a US layout), which cannot be registered. `shifted_digit()` gives the digit instead, from Windows' code for the key (`QKeyEvent.nativeVirtualKey()`, `VK_0` to `VK_9`), which does not depend on the layout. `widgets.ShortcutEdit` uses it where those codes are Windows' (`windows_keys`) and leaves every other press to Qt
+- Tests replace the backend with a fake (`tests/conftest.py`). Presses are tested by posting the real `WM_HOTKEY` message to the thread. Never simulate key presses in a test: they would go to whatever has the focus on the machine running the tests. A press in the shortcut field is tested by sending a `QKeyEvent` to the widget with `QApplication.sendEvent`, which reaches nothing else, and with `ShortcutEdit.windows_keys` set
 
 **`openvchange/devicewatch.py`** - Devices plugged in or removed (Windows only)
 - `DeviceWatcher` listens for `WM_DEVICECHANGE` through a native event filter, as `hotkey.py` does. It emits `changed` once Windows has been quiet for `SETTLE_MS`: one device sends several messages, and its audio endpoints appear a little after the first
@@ -183,7 +188,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 
 **`openvchange/settings.py`** - What is remembered between launches
 - The routes (devices by identity, with their channels), each with its name, its settings and its shortcut, the tab that was shown, the device filter, and the folder the preset file dialogs used last, as `settings.json` in the per-user configuration folder (`%APPDATA%\OpenVChange` on Windows)
-- The effect settings inside it have the same form as a preset and go through the same checks. `settings.routes()` checks the form of the rest
+- The effect settings inside it have the same form as a preset and go through the same checks. `settings.routes()` checks the form of the rest: the channels are counts, and the name and the shortcut of each route (`effects_shortcut` in a file from before routes) are text or absent, and its preset (`preset` in a file from before routes) is a JSON object or absent, never null. A device that is not text is let through and counts as not found. Each refusal is `DamagedSettings`, whose message names the key and the route (`the file is damaged: the "shortcut" of route 2 is not text`); `restore_settings()` checks `show_all_devices` the same way. In a file with routes, a value that the preset checks refuse is named by its route too (`route 2: 'gain' must be a whole number, ...`). A shortcut that is text but that Qt cannot read is mentioned in the status line and not set
 - Files from before there were routes have `input_device`, `output_device`, `effects_shortcut`, and `preset` only, and load as one route. Those four are still written, for the first route, so that an older version can read a newer file
 - Saved when the window closes, restored after the device lists are filled. A damaged file is reported in the status line and never prevents startup
 - Read as a preset file is: UTF-8 with or without a byte-order mark, or UTF-16 with one (`presets.decode`)

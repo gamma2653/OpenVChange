@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
-    QKeySequenceEdit,
     QLabel,
     QPushButton,
     QSizePolicy,
@@ -27,7 +26,7 @@ from PySide6.QtWidgets import (
 from openvchange import __version__, presets
 from openvchange.audio import AudioProcessor, Device, Levels, Route
 from openvchange.hotkey import GlobalHotkey, HotkeyError
-from openvchange.widgets import LevelMeter
+from openvchange.widgets import LevelMeter, ShortcutEdit
 
 # Where each entry of a device list keeps the name and host API of its device, and how
 # many channels it has in the direction the list is for.
@@ -566,8 +565,8 @@ class RoutePanel(QWidget):
         # Shortcut
         shortcut_group = QGroupBox("Shortcut")
         shortcut_form = QFormLayout()
-        self.hotkey_edit = QKeySequenceEdit()
-        self.hotkey_edit.setMaximumSequenceLength(1)
+        # One combination. Shift with a digit is recorded as the digit, not the symbol it types.
+        self.hotkey_edit = ShortcutEdit()
         # No clear button of its own: Qt's empties the field without emitting
         # editingFinished, so the shortcut would stay in use. Remove does it instead.
         self.hotkey_edit.editingFinished.connect(self.on_hotkey_edited)

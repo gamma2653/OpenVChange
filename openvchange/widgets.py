@@ -4,12 +4,43 @@ from __future__ import annotations
 
 import html
 import logging
+import sys
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QWidget
+from PySide6.QtGui import QColor, QKeyEvent, QKeySequence, QPainter
+from PySide6.QtWidgets import QComboBox, QKeySequenceEdit, QLabel, QSizePolicy, QWidget
+
+from openvchange.hotkey import shifted_digit
 
 logger = logging.getLogger(__name__)
+
+
+class ShortcutEdit(QKeySequenceEdit):
+    """A field that records one key combination, and records Shift with a digit key as that digit.
+
+    Qt records the character a key types, so with Shift a digit key comes out as the symbol
+    it types (Ctrl+Shift+1 as Ctrl+! on a US keyboard), which a system-wide shortcut cannot
+    use. Such a press is recorded here as the key that was pressed (`hotkey.shifted_digit`),
+    and editing finishes, as it does in Qt once the one combination is in. Every other press
+    is left to Qt.
+    """
+
+    # Whether QKeyEvent.nativeVirtualKey() holds Windows' code for the key. Elsewhere it is
+    # another platform's code, and Qt records every press as it does.
+    windows_keys = sys.platform == "win32"
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMaximumSequenceLength(1)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        combination = shifted_digit(event.modifiers(), event.nativeVirtualKey()) if self.windows_keys else None
+        if combination is None:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+        self.setKeySequence(QKeySequence(combination))
+        self.editingFinished.emit()
 
 
 class StatusLine(QLabel):

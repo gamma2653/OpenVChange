@@ -23,10 +23,12 @@ def device(
     rates: tuple[int, ...] = (48000, 44100),
     all_channels_only: bool = False,
     unavailable: bool = False,
+    unreadable: bool = False,
 ) -> dict:
     """A device. With `all_channels_only` it refuses to be opened with fewer channels than it has.
 
     With `unavailable` it refuses every format, as one held by another program or gone does.
+    With `unreadable` PortAudio cannot describe it: asking for its details raises.
     """
     return {
         "name": name,
@@ -37,6 +39,7 @@ def device(
         "supportedRates": rates,
         "allChannelsOnly": all_channels_only,
         "unavailable": unavailable,
+        "unreadable": unreadable,
     }
 
 
@@ -110,10 +113,14 @@ class FakePyAudio:
     scanned: ClassVar[list[dict]] = []
     open_error: ClassVar[Exception | None] = None
     start_error: ClassVar[Exception | None] = None
+    # Raised by the constructor, as PyAudio raises when PortAudio cannot be started.
+    init_error: ClassVar[Exception | None] = None
     instances: ClassVar[list[FakePyAudio]] = []
 
     def __init__(self) -> None:
         cls = type(self)
+        if cls.init_error is not None:
+            raise cls.init_error
         if cls.alive == 0:
             cls.scanned = [dict(d) for d in cls.devices]
         cls.alive += 1
@@ -128,6 +135,7 @@ class FakePyAudio:
         cls.host_apis = list(DEFAULT_HOST_APIS)
         cls.open_error = None
         cls.start_error = None
+        cls.init_error = None
         cls.instances = []
         cls.alive = 0
         cls.scanned = []
@@ -147,7 +155,10 @@ class FakePyAudio:
         return len(self._devices)
 
     def get_device_info_by_index(self, index: int) -> dict:
-        return self._devices[index]
+        info = self._devices[index]
+        if info.get("unreadable"):
+            raise OSError(-9996, "Invalid device")
+        return info
 
     def is_format_supported(self, rate: float, **kwargs: Any) -> bool:
         for side in ("input", "output"):

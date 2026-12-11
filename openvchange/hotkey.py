@@ -10,7 +10,7 @@ import ctypes
 import sys
 from typing import Protocol
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QObject, Qt, Signal
+from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QKeyCombination, QObject, Qt, Signal
 from PySide6.QtGui import QKeySequence
 
 if sys.platform == "win32":
@@ -58,8 +58,37 @@ NAMED_KEYS = {
 }
 
 
+# Windows' codes for the digit keys of the main keyboard (not the number pad). They name
+# the key, whatever the layout types with it, and equal the code of the digit.
+VK_0 = 0x30
+VK_9 = 0x39
+
+
 class HotkeyError(Exception):
     """A shortcut could not be used. The message completes "... cannot be used: "."""
+
+
+def shifted_digit(modifiers: Qt.KeyboardModifier, native_virtual_key: int) -> QKeyCombination | None:
+    """The shortcut for a digit key pressed with Shift, or None for any other press.
+
+    Qt records what a key types, and with Shift a digit key types a symbol: Ctrl+Shift+1
+    comes out as Ctrl+! (or Ctrl+Shift+!) on a US layout, and as another symbol on others.
+    A symbol cannot be registered, so the shortcut would be refused although Windows can
+    register those keys. `native_virtual_key` is Windows' code for the key that was
+    pressed (`QKeyEvent.nativeVirtualKey()`), which names the key whatever it types.
+    """
+    if not modifiers & Qt.KeyboardModifier.ShiftModifier or not VK_0 <= native_virtual_key <= VK_9:
+        return None
+    kept = Qt.KeyboardModifier.NoModifier
+    for modifier in (
+        Qt.KeyboardModifier.ControlModifier,
+        Qt.KeyboardModifier.AltModifier,
+        Qt.KeyboardModifier.ShiftModifier,
+        Qt.KeyboardModifier.MetaModifier,
+    ):
+        if modifiers & modifier:
+            kept |= modifier
+    return QKeyCombination(kept, Qt.Key(Qt.Key.Key_0.value + native_virtual_key - VK_0))
 
 
 def to_windows(sequence: QKeySequence) -> tuple[int, int]:

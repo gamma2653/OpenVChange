@@ -192,6 +192,32 @@ def test_refresh_says_when_no_device_is_left_for_a_route(window):
     )
 
 
+def test_a_refresh_that_cannot_look_for_devices_says_why_and_the_next_one_recovers(window):
+    window.route.output.device.setCurrentIndex(1)
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    window.route.refresh_devices_button.click()
+
+    assert combo_items(window.route.input.device) == []
+    assert combo_items(window.route.output.device) == []
+    assert window.status_label.text() == (
+        "Status: Found 0 input and 0 output devices (no devices could be listed: PortAudio could not be started "
+        '(Unanticipated host error); the input device, "Microphone (USB Audio)", is not listed any more: '
+        'no other input device was found; the output device, "CABLE Input (VB-Audio Virtual Cable)", '
+        "is not listed any more: no other output device was found)"
+    )
+
+    FakePyAudio.init_error = None
+    window.route.refresh_devices_button.click()
+
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+    assert window.route.output.device.currentText() == "CABLE Input (VB-Audio Virtual Cable)"
+    assert window.status_label.text() == (
+        'Status: Found 1 input and 2 output devices (the input device, "Microphone (USB Audio)", is back and '
+        'selected again; the output device, "CABLE Input (VB-Audio Virtual Cable)", is back and selected again)'
+    )
+
+
 def test_devices_cannot_be_changed_or_refreshed_while_running(window):
     window.on_start()
     assert not window.route.refresh_devices_button.isEnabled()
@@ -664,6 +690,27 @@ def test_nothing_starts_until_the_device_that_went_away_is_listed_again(window):
     assert window.audio_processor.running
     assert devices_of(window) == ("Microphone (USB Audio)", CABLE)
     assert window.route.output.device.currentText() == CABLE
+
+
+def test_a_reconnect_attempt_that_cannot_look_for_devices_says_why_and_keeps_waiting(window):
+    window.on_start()
+    lose_device(window)
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    window.try_reconnect()
+
+    assert not window.audio_processor.running
+    assert window.reconnect_timer.isActive()
+    assert window.status_label.text() == (
+        "Status: Could not look for the devices (PortAudio could not be started (Unanticipated host error)); "
+        "trying again, press Stop to give up"
+    )
+
+    FakePyAudio.init_error = None
+    window.try_reconnect()
+
+    assert window.audio_processor.running
+    assert devices_of(window) == ("Microphone (USB Audio)", "Speakers (Realtek)")
 
 
 def test_stop_gives_up_waiting_and_says_what_is_missing(window):
