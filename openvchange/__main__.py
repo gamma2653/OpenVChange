@@ -1,7 +1,11 @@
 """Main entry point for OpenVChange audio routing application."""
 
+import argparse
 import logging
+import os
+import shutil
 import sys
+import tempfile
 import weakref
 from pathlib import Path
 
@@ -25,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openvchange import __version__, logs, presets, resources, settings
+from openvchange import __version__, instance, logs, presets, resources, settings
 from openvchange.audio import AudioProcessor, AudioStartError, describe
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.devicewatch import DeviceWatcher
@@ -45,6 +49,9 @@ STREAM_CHECK_MS = 500
 # this many times, before the window gives up.
 RECONNECT_MS = 2000
 RECONNECT_ATTEMPTS = 30
+
+# How long --smoke lets the window run before it closes it, in milliseconds.
+SMOKE_MS = 500
 
 
 def clean_route_name(text):
@@ -1098,8 +1105,163 @@ def identify_to_windows():
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("OpenVChange")
 
 
-def main():
-    """Application entry point."""
+def make_application(qt_args):
+    """The QApplication, named and styled as OpenVChange."""
+    identify_to_windows()
+    app = QApplication(qt_args)
+    app.setApplicationName("OpenVChange")
+    app.setApplicationVersion(__version__)
+    app.setStyle("Fusion")
+    app.setWindowIcon(application_icon())
+    return app
+
+
+def parse_args(argv):
+    """OpenVChange's own options, and the rest of the command line, which is Qt's.
+
+    Qt has options of its own (`-style`, `-platform` and others), so options this parser
+    does not know are passed on rather than refused. `argv` starts with the program.
+    """
+    parser = argparse.ArgumentParser(
+        prog="openvchange",
+        description="A real-time voice changer and audio router.",
+        allow_abbrev=False,
+    )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help=(
+            "start, show the window, close it again and exit: 0 if all went well, 1 if not. "
+            "Needs no display and no input, opens no audio stream, and leaves your settings alone"
+        ),
+    )
+    options, rest = parser.parse_known_args(argv[1:])
+    return options, list(argv[:1]) + rest
+
+
+def take_instance_lock(guard, tell):
+    """Take the lock that keeps a second copy of the app from starting. False if another copy holds it.
+
+    `tell` is then called with the message for the user. A lock that cannot be made (the
+    settings folder cannot be written) does not stop the app: it runs without the guard, as
+    it runs without a log.
+    """
+    try:
+        guard.acquire()
+    except instance.AlreadyRunning as e:
+        logger.warning("Not starting: %s", e)
+        tell(str(e))
+        return False
+    except instance.LockError as e:
+        logger.warning("Starting without the guard against a second copy: %s", e)
+    return True
+
+
+def say(text, error=False):
+    """Print a line where there is a console. The packaged app has none: sys.stdout is None there."""
+    stream = sys.stderr if error else sys.stdout
+    if stream is not None:
+        print(text, file=stream)
+
+
+def check_instance_lock(guard):
+    """Take the single-copy lock and check that a second copy is refused. Problems, for --smoke."""
+    guard.acquire()
+    second = instance.InstanceLock(guard.path)
+    try:
+        second.acquire()
+    except instance.AlreadyRunning:
+        return []
+    second.release()
+    return ["a second copy could take the lock the first one holds, so it would start"]
+
+
+def check_window(app, settings_path, log_path):
+    """Build, show, run and close the window, then build it again from what it saved. Problems, for --smoke."""
+    problems = []
+    window = MainWindow(settings_path=settings_path, log_path=log_path)
+    try:
+        window.show()
+        if not window.isVisible():
+            problems.append("the window was not shown")
+        # A moment of the event loop: the timers, and whatever was queued while it was built.
+        QTimer.singleShot(SMOKE_MS, app.quit)
+        app.exec()
+    finally:
+        window.close()  # saves the settings, as closing the window does
+    try:
+        saved = settings.load(settings_path)
+    except settings.SettingsError as e:
+        return [*problems, f"the settings saved at close could not be read back: {e}"]
+    if not saved:
+        return [*problems, "no settings were saved when the window closed"]
+    again = MainWindow(settings_path=settings_path, log_path=log_path)
+    try:
+        if settings_path.with_name(settings_path.name + settings.DAMAGED_SUFFIX).exists():
+            problems.append(f"the settings saved at close could not be restored: {again.status_label.text()}")
+    finally:
+        again.close()
+    return problems
+
+
+def smoke(qt_args=(), folder=None):
+    """Start as the app does, close again, and return 0 if nothing went wrong, else 1.
+
+    For CI, and for checking a machine. It needs no input and no display (Qt's offscreen
+    platform, unless QT_QPA_PLATFORM names another), and opens no audio stream. Everything
+    is written in a folder of its own, a new temporary one that is removed afterwards unless
+    `folder` is given, so the user's settings, presets and log are neither read nor changed,
+    and a copy of the app that is running is not in the way. It checks that the single-copy
+    lock refuses a second holder, that the window is built and shown, that the settings
+    it saves at close are restored by a new window without complaint, and that nothing
+    raised meanwhile. Each problem is printed to stderr.
+    """
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    problems = []
+    made = folder is None
+    folder = Path(tempfile.mkdtemp(prefix="openvchange-smoke-")) if made else Path(folder)
+    guard = instance.InstanceLock(folder / instance.FILE_NAME)
+    errors = logs.UnhandledErrors()
+
+    def report(error):
+        problems.append(f"an error nothing handled: {type(error).__name__}: {describe(error)}")
+
+    errors.report = report
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        log_path = None
+        try:
+            log_path = logs.start(folder / logs.FILE_NAME)
+        except logs.LogError as e:
+            problems.append(f"the log could not be started: {e}")
+        errors.install()
+        logger.info("OpenVChange %s smoke check (%s)", __version__, logs.describe_system())
+        problems += check_instance_lock(guard)
+        app = QApplication.instance() or make_application(list(qt_args) or ["openvchange"])
+        problems += check_window(app, folder / settings.FILE_NAME, log_path)
+    except Exception as e:
+        logger.exception("The smoke check failed")
+        problems.append(f"{type(e).__name__}: {describe(e)}")
+    finally:
+        errors.uninstall()
+        guard.release()
+        logs.stop()
+        if made:
+            shutil.rmtree(folder, ignore_errors=True)
+    for problem in problems:
+        say(f"Smoke check failed: {problem}", error=True)
+    if problems:
+        return 1
+    say(f"Smoke check passed: OpenVChange {__version__} started, showed its window, saved its settings and closed.")
+    return 0
+
+
+def main(argv=None):
+    """Application entry point. `argv` is the command line, sys.argv unless given."""
+    options, qt_args = parse_args(sys.argv if argv is None else argv)
+    if options.smoke:
+        sys.exit(smoke(qt_args))
+
     # First of all, so that a failure while the window is built is in the log too. The
     # app runs without a log if its folder cannot be written.
     log_path, log_problem = None, ""
@@ -1111,18 +1273,20 @@ def main():
     errors.install()
     logger.info("OpenVChange %s starting (%s)", __version__, logs.describe_system())
 
-    identify_to_windows()
-    app = QApplication(sys.argv)
-    app.setApplicationName("OpenVChange")
-    app.setApplicationVersion(__version__)
-    app.setStyle("Fusion")
-    app.setWindowIcon(application_icon())
+    app = make_application(qt_args)
+
+    # Before the settings are read or a device is looked at: a second copy would save its
+    # settings over those of the first when it closes.
+    guard = instance.InstanceLock()
+    if not take_instance_lock(guard, lambda message: QMessageBox.warning(None, "OpenVChange", message)):
+        sys.exit(1)
 
     window = MainWindow(log_path=log_path, log_problem=log_problem)
     errors.report = window.report_unhandled
     window.show()
 
     code = app.exec()
+    guard.release()
     logger.info("OpenVChange closed")
     sys.exit(code)
 

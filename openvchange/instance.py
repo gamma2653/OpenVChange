@@ -1,0 +1,109 @@
+"""One copy of the app at a time.
+
+Two copies would get in each other's way: each saves settings.json when its window closes,
+so the one closed last undoes what was changed in the other; both write the same log; a
+keyboard shortcut can be registered by only one of them; and both may hold the same
+devices. The first copy holds a lock file beside settings.json for as long as it runs. A
+second copy that finds it held says so and quits.
+
+A copy that crashed, or a PC that lost power, leaves the file behind. It is not in the
+way: QLockFile writes the process, the program and the boot into it, and takes over a file
+whose process is gone, is another program, or was written before the last restart. A file
+that names no process at all (left empty by a power cut) is removed here, which fails while
+a running copy holds it open.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from PySide6.QtCore import QLockFile
+
+from openvchange import settings
+from openvchange.presets import reason
+
+FILE_NAME = "openvchange.lock"
+
+logger = logging.getLogger(__name__)
+
+
+class LockError(Exception):
+    """The lock file could not be made. The app then runs without the guard, as it runs without a log."""
+
+
+class AlreadyRunning(Exception):
+    """Another copy of the app holds the lock. The message is meant for the user."""
+
+    def __init__(self, pid: int | None = None) -> None:
+        self.pid = pid
+        which = f" (process {pid})" if pid is not None else ""
+        super().__init__(
+            f"OpenVChange is already running{which}. Its window may be minimised or behind another "
+            "window: look for it on the taskbar. This copy closes without changing anything, since "
+            "two copies would each save their settings over those of the other."
+        )
+
+
+def default_path() -> Path:
+    """Where the lock lives for the current user: beside the settings."""
+    return settings.default_path().parent / FILE_NAME
+
+
+def holder(path: str | Path) -> int | None:
+    """The process named in a lock file, or None if it names none or cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(32)
+    except OSError:
+        return None
+    try:
+        pid = int(first.strip())
+    except ValueError:
+        return None
+    return pid if pid > 0 else None
+
+
+class InstanceLock:
+    """The lock one running copy of the app holds, until release() or the end of the process."""
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        self.path = Path(path) if path is not None else default_path()
+        self._lock: QLockFile | None = None
+
+    @property
+    def held(self) -> bool:
+        return self._lock is not None
+
+    def acquire(self) -> None:
+        """Take the lock. Does nothing if this object holds it already.
+
+        Raises AlreadyRunning if another copy holds it, and LockError if the file cannot be
+        made.
+        """
+        if self._lock is not None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise LockError(f"{self.path.parent} could not be created ({reason(e)})") from e
+        lock = QLockFile(str(self.path))
+        # Held for the whole session, so the age of the file says nothing: only a holder
+        # that is gone makes it stale.
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(0):
+            if lock.error() != QLockFile.LockError.LockFailedError:
+                raise LockError(f"{self.path} could not be written")
+            pid = holder(self.path)
+            # QLockFile never takes over a file that names no process. Removing it fails
+            # while a running copy holds it open, so only a leftover one goes.
+            if pid is not None or not lock.removeStaleLockFile() or not lock.tryLock(0):
+                raise AlreadyRunning(pid)
+            logger.info("Removed a lock file that named no process: %s", self.path)
+        self._lock = lock
+
+    def release(self) -> None:
+        """Give the lock back and remove its file. Does nothing if it is not held."""
+        if self._lock is not None:
+            self._lock.unlock()
+            self._lock = None
