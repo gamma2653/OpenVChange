@@ -48,3 +48,25 @@ jobs:
 
       - name: Test
         run: poetry run pytest
+
+  scripts:
+    # The Node scripts that version and release the app. The version pull request runs
+    # them on Ubuntu and the release build on Windows, so they are tested on both.
+    name: Release scripts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The tests use Node's own test runner and nothing from npm, so nothing is installed.
+      - name: Test the release scripts
+        run: npm test

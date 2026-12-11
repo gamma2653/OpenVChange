@@ -18,9 +18,15 @@ poetry run openvchange
 # Build a standalone one-file Windows executable (output: dist/OpenVChange-<version>.exe)
 poetry run pyinstaller openvchange.spec
 
+# Check the build: its version details, and that it starts and shows its window
+poetry run python scripts/check_exe.py
+
 # Lint and test (both run in CI on every pull request)
 poetry run ruff check .
 poetry run pytest
+
+# Test the Node release scripts (scripts/*.mjs; runs in CI on every pull request)
+npm test
 
 # Time the effects chain against the real-time budget
 poetry run python scripts/benchmark.py
@@ -44,6 +50,14 @@ CI and release builds use Python 3.12. The locked NumPy (1.26) has no wheels for
 - Output must not depend on the buffer size; `test_output_does_not_depend_on_the_buffer_size` guards that
 - `tests/reference_dsp.py` holds plain sample-by-sample implementations of the delay, the gain, the pitch shifter, the compressor, and a second-order filter. The fast code in `dsp.py` and `filters.py` must match them (`tests/test_matches_reference.py`, `tests/test_filters.py`), so an optimisation never changes the sound. When the behaviour of an effect is changed on purpose, change its reference too, or replace it by tests of the new behaviour
 - Timing tests are loose on purpose (`tests/test_performance.py`): they catch a loop over every sample, not a slow machine
+- Every script in `scripts/` has tests. The Python ones are loaded from their file by pytest (`tests/test_benchmark_script.py`, `tests/test_check_exe_script.py`; `make_icon.py` through the icon tests in `tests/test_packaging.py`). The Node ones are tested with Node's own runner in `tests/node/*.test.mjs` (`npm test`, nothing to install). They find the repository relative to themselves, so `tests/node/sandbox.mjs` copies the script into a temporary folder with files of the test's own and runs it there; a test never touches the real `package.json` or `CHANGELOG.md`
+
+## Packaging
+
+- The tests run from source, so they cannot see a broken executable. `.github/workflows/package.yml` (Package) builds it on `windows-latest`, checks it, and keeps it as the `OpenVChange-exe` artifact. It runs on pull requests that change the spec, `pyproject.toml`, `poetry.lock`, anything under `openvchange/` (the code an import change can break, and the assets) or `scripts/check_exe.py`, and on every push to `main`. If the build comes to depend on another file, add it to those paths
+- `scripts/check_exe.py` checks a build: the file is there, its version details (`VERSION_INFO` in the spec) name the project version, and it starts. The app has no option to start and quit on its own, so the check starts the exe, waits for a visible window titled `WINDOW_TITLE`, checks it is still up `SETTLE_SECONDS` later, and ends the process tree. `WINDOW_TITLE` must equal `MainWindow`'s title; a test fails if they part
+- It starts the app with `APPDATA` pointed at a new temporary folder (defaults, nothing of the user's read or written), `TEMP`/`TMP` pointed at another folder beside it, and without `QT_QPA_PLATFORM`, since the offscreen platform shows no window. A one-file build unpacks itself under `TEMP` and removes that copy only when it exits on its own, which an app ended by `taskkill /F` never does; the check removes its whole folder afterwards (`remove()`, retried while the ended app's files are still locked). It therefore needs a desktop, which the GitHub Windows runners have
+- `release.yml` runs the same check after the build and before it publishes
 
 ## Releases
 
@@ -52,7 +66,7 @@ Releases are driven by Changesets. `package.json` is the version source of truth
 - User-facing changes should include a changeset file in `.changeset/` (frontmatter `"openvchange": patch|minor|major`, then a one-line summary)
 - Never edit the version in `pyproject.toml` or `openvchange/__init__.py` by hand; `scripts/sync-version.mjs` copies it from `package.json`, and CI fails if they differ
 - The executable is not code-signed. That needs a certificate, which the project does not have
-- `.github/workflows/release.yml` opens a "Version OpenVChange" pull request while changesets are pending, then builds the exe and publishes a GitHub release tagged `v<version>` once that pull request is merged
+- `.github/workflows/release.yml` opens a "Version OpenVChange" pull request while changesets are pending, then builds the exe, checks that it starts, and publishes a GitHub release tagged `v<version>` once that pull request is merged
 - `changeset init` and `changeset add` are interactive; write changeset files directly when working non-interactively
 
 ## Architecture
