@@ -101,7 +101,8 @@ ROUTE = {"input_device": MIC, "output_device": CABLE}
     [
         ("{ broken", "the file is not valid JSON (line 1)"),
         ("[1, 2]", "the file does not contain a scene"),
-        ("[" * 20000 + "]" * 20000, "the file does not contain a scene"),
+        # A short id: pytest puts the id in an environment variable, which Windows limits to 32767 characters.
+        pytest.param("[" * 20000 + "]" * 20000, "the file does not contain a scene", id="lists nested 20000 deep"),
         ({"routes": [ROUTE]}, 'the file does not contain a scene: it has no "version"'),
         ({"version": "1", "routes": [ROUTE]}, '"version" must be a whole number, not the text "1"'),
         (
@@ -309,7 +310,13 @@ def save_scene(window, monkeypatch, name):
 
 
 def scenes_menu(window):
-    return next(action.menu() for action in window.menuBar().actions() if action.text() == "&Scenes")
+    """The Scenes menu, checked to be the menu bar's only menu.
+
+    Taken from the window, not through QAction.menu(), which gave back a QMenu already deleted.
+    """
+    assert [action.text() for action in window.menuBar().actions()] == ["&Scenes"]
+    assert window.scenes_menu.menuAction() in window.menuBar().actions()
+    return window.scenes_menu
 
 
 def test_the_scenes_menu_lists_the_saved_scenes(window, monkeypatch, folder):
