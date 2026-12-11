@@ -132,6 +132,8 @@ Or after installation:
 openvchange
 ```
 
+OpenVChange uses Qt's Fusion look. Options it does not know are Qt's own and are passed on to Qt, so `openvchange -style windows` (or the `QT_STYLE_OVERRIDE` environment variable) picks another look Qt has. A style Qt does not have keeps Fusion. `openvchange --help` lists OpenVChange's own options.
+
 ### Controls
 
 1. **Set up the routes.** On the tab of a route, choose its input and its output. Press **Refresh** if a device is missing. **Add Route** adds another tab; the cross on a tab removes its route.
