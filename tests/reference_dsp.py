@@ -158,3 +158,15 @@ def biquad_settled_state(b: np.ndarray, a: np.ndarray, level: float) -> tuple[fl
     z1 = b2 * level - a2 * out
     z0 = b1 * level - a1 * out + z1
     return z0, z1
+
+
+def biquad_state_after(b: np.ndarray, a: np.ndarray, x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """The state of `biquad` after input that ended in `x` and output that ended in `y`.
+
+    Only the last two samples of each count.
+    """
+    b1, b2 = float(b[1]), float(b[2])
+    a1, a2 = float(a[1]), float(a[2])
+    x1, x2 = float(x[-1]), float(x[-2])
+    y1, y2 = float(y[-1]), float(y[-2])
+    return b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2, b2 * x1 - a2 * y1
