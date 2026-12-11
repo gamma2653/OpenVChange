@@ -430,12 +430,15 @@ class MainWindow(QMainWindow):
         """Say that PortAudio could not be started when the app opened, then what restoring the settings said.
 
         The saved devices are then not listed either. restore_settings() has remembered them
-        (`stand_ins`), so the first look that works selects them again.
+        (`stand_ins`), without calling them not found, so the first look that works selects
+        them again. Its other notes ("Stopped (...)") follow the reason as a sentence.
         """
         status = f"Status: {self.no_devices_listed()}"
-        said = self.status_label.text()
-        if said != "Status: Stopped":
-            status += f". {said.removeprefix('Status: ')}"
+        said = self.status_label.text().removeprefix("Status: ")
+        if said.startswith("Stopped (") and said.endswith(")"):
+            said = said[len("Stopped (") : -1]
+        if said != "Stopped":
+            status += f". {said[:1].upper()}{said[1:]}"
         self.status_label.setText(status)
 
     def look_for_devices(self):
@@ -1085,7 +1088,9 @@ class MainWindow(QMainWindow):
                 except HotkeyError as e:
                     notes.append(f"the shortcut {shortcut}{of_route} cannot be used: {e}")
         self.name_routes()
-        if missing:
+        if missing and self.scan_problem is None:
+            # While PortAudio could not be started nothing was looked for, so "not found" would
+            # send the user to the cables. say_no_devices_at_launch() gives the reason instead.
             notes.append(f"{' and '.join(missing)} used last time was not found")
         selected = saved.get("selected_route")
         self.tabs.setCurrentIndex(selected if settings.is_count(selected) and selected < len(routes) else 0)

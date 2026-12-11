@@ -257,10 +257,8 @@ def test_after_portaudio_failed_at_launch_refresh_selects_the_saved_devices_agai
 
     w = MainWindow()
 
-    # The saved devices are not found either, and that follows the reason.
-    assert w.status_label.text() == (
-        f"{NO_PORTAUDIO}. Stopped (the input device and the output device used last time was not found)"
-    )
+    # Nothing could look for the saved devices, so they are not called missing: the reason says it all.
+    assert w.status_label.text() == NO_PORTAUDIO
 
     FakePyAudio.init_error = None
     w.route.refresh_devices_button.click()
@@ -273,6 +271,17 @@ def test_after_portaudio_failed_at_launch_refresh_selects_the_saved_devices_agai
     )
     w.on_start()
     assert w.audio_processor.running
+    w.close()
+
+
+def test_after_portaudio_failed_at_launch_other_restore_notes_follow_the_reason(qapp, settings_path):
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"routes": [{"preset": {"gain": 500}}]}))
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    w = MainWindow()
+
+    assert w.status_label.text() == f"{NO_PORTAUDIO}. 'gain' was changed from 500 to 100 to fit its range"
     w.close()
 
 
