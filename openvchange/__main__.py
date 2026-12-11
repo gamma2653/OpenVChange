@@ -405,15 +405,21 @@ class MainWindow(QMainWindow):
     def rescan_devices(self):
         """Look for devices again. Returns notes on what changed, for the status line.
 
-        Names the listed devices that were plugged in or removed, then each selected
-        device that is gone, as populate_devices does. Only while no stream is open.
+        Names the listed devices that were plugged in or removed, as the lists name them,
+        then each selected device that is gone, as populate_devices does. While PortAudio
+        could not look, before or now, nothing was listed to compare with: no device is
+        named plugged in or removed, and the notes are those of relist_devices(), which
+        begin with the reason when this look failed. Only while no stream is open.
         """
-        before = {device.identity: device.name for device in self.devices()}
+        could_look = self.scan_problem is None
+        before = [device.identity for device in self.devices()]
         lost = self.relist_devices()
-        after = {device.identity: device.name for device in self.devices()}
+        if not could_look or self.scan_problem is not None:
+            return lost
+        after = [device.identity for device in self.devices()]
         notes = []
-        added = [f'"{name}"' for identity, name in after.items() if identity not in before]
-        removed = [f'"{name}"' for identity, name in before.items() if identity not in after]
+        added = [f'"{self.device_label(identity)}"' for identity in after if identity not in before]
+        removed = [f'"{self.device_label(identity)}"' for identity in before if identity not in after]
         if added:
             notes.append(f"plugged in: {', '.join(added)}")
         if removed:
