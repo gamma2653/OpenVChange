@@ -120,3 +120,21 @@ def test_settings_not_saved_at_close_fail_the_smoke_check(qapp, tmp_path, monkey
     assert smoke(folder=tmp_path / "smoke") == 1
 
     assert "no settings were saved when the window closed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("set_aside_fails", [False, True], ids=["set aside", "left in place"])
+def test_settings_that_cannot_be_restored_fail_the_smoke_check(qapp, tmp_path, monkeypatch, capsys, set_aside_fails):
+    def save_damaged(self):
+        settings.save(self.settings_path, {"routes": "not a list"})
+
+    monkeypatch.setattr(MainWindow, "save_settings", save_damaged)
+    if set_aside_fails:
+        # Then the file stays where it is, no .bad file is made, and nothing is saved over it.
+        def refuse(path):
+            raise settings.SettingsError("the file could not be renamed (in use)")
+
+        monkeypatch.setattr(settings, "set_aside", refuse)
+
+    assert smoke(folder=tmp_path / "smoke") == 1
+
+    assert "the settings saved at close could not be restored" in capsys.readouterr().err

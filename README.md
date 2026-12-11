@@ -156,7 +156,7 @@ Run from source with `poetry run openvchange`, the app writes the same log, and 
 
 ### One copy at a time
 
-OpenVChange runs once per user. Started again while it runs, it says that it is already running, with the number of its process, and the second copy closes without reading or changing anything: two copies would each save their settings when closed, and the one closed last would undo what was changed in the other. If the window cannot be found, look for it on the taskbar, or end OpenVChange in Task Manager.
+OpenVChange runs once per user. Started again while it runs, it says that it is already running, with the number of its process, and the second copy closes without touching your settings, presets or devices (it only notes in the log that it did not start): two copies would each save their settings when closed, and the one closed last would undo what was changed in the other. If the window cannot be found, look for it on the taskbar, or end OpenVChange in Task Manager. Started from a console, the second copy also prints the message there; without a display (Qt's `offscreen` or `minimal` platform) it only prints it, since a message box there could never be closed.
 
 While it runs, it holds `openvchange.lock` beside `settings.json`, and removes it when it closes. One left behind by a crash or a power cut is not in the way: the next start sees that the process it names is gone, or that the PC has restarted since, and takes it over. If the settings folder cannot be written, the app starts anyway, without this guard.
 

@@ -10,7 +10,7 @@ import weakref
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -52,6 +52,9 @@ RECONNECT_ATTEMPTS = 30
 
 # How long --smoke lets the window run before it closes it, in milliseconds.
 SMOKE_MS = 500
+
+# Qt platforms that show nothing: a message box there waits for a click nobody can make.
+HEADLESS_PLATFORMS = ("offscreen", "minimal")
 
 
 def clean_route_name(text):
@@ -1164,6 +1167,17 @@ def say(text, error=False):
         print(text, file=stream)
 
 
+def tell_already_running(message):
+    """Say that another copy runs: on stderr where there is a console, and in a message box where there is a screen.
+
+    On a platform that shows nothing (`HEADLESS_PLATFORMS`) the box would wait for a click
+    forever and the second copy would never exit, so the line on stderr is all there is.
+    """
+    say(message, error=True)
+    if QGuiApplication.platformName() not in HEADLESS_PLATFORMS:
+        QMessageBox.warning(None, "OpenVChange", message)
+
+
 def check_instance_lock(guard):
     """Take the single-copy lock and check that a second copy is refused. Problems, for --smoke."""
     guard.acquire()
@@ -1197,7 +1211,10 @@ def check_window(app, settings_path, log_path):
         return [*problems, "no settings were saved when the window closed"]
     again = MainWindow(settings_path=settings_path, log_path=log_path)
     try:
-        if settings_path.with_name(settings_path.name + settings.DAMAGED_SUFFIX).exists():
+        # A file that could not be used is set aside or, where that fails, left in place
+        # and not saved over at close. Either way it was not restored.
+        damaged = settings_path.with_name(settings_path.name + settings.DAMAGED_SUFFIX)
+        if damaged.exists() or not again.save_on_close:
             problems.append(f"the settings saved at close could not be restored: {again.status_label.text()}")
     finally:
         again.close()
@@ -1278,15 +1295,18 @@ def main(argv=None):
     # Before the settings are read or a device is looked at: a second copy would save its
     # settings over those of the first when it closes.
     guard = instance.InstanceLock()
-    if not take_instance_lock(guard, lambda message: QMessageBox.warning(None, "OpenVChange", message)):
+    if not take_instance_lock(guard, tell_already_running):
         sys.exit(1)
 
-    window = MainWindow(log_path=log_path, log_problem=log_problem)
-    errors.report = window.report_unhandled
-    window.show()
-
-    code = app.exec()
-    guard.release()
+    # Given back however the session ends, also when the window cannot be built, so that
+    # no lock file is left for the next start to find.
+    try:
+        window = MainWindow(log_path=log_path, log_problem=log_problem)
+        errors.report = window.report_unhandled
+        window.show()
+        code = app.exec()
+    finally:
+        guard.release()
     logger.info("OpenVChange closed")
     sys.exit(code)
 
