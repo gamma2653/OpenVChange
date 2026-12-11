@@ -107,7 +107,8 @@ class MainWindow(QMainWindow):
         self.devices_changed = False
 
         # Per device list (DevicePicker), a device the user chose that went away while audio
-        # was stopped, or that a wait for a lost device gave up on: its identity, channel and
+        # was stopped, that a wait for a lost device gave up on, or that was saved but is not
+        # listed at launch (restore_settings()): its identity, channel and
         # name, and the identity of the device the list selected in its place. It is selected
         # again once it is back, while the list still shows that stand-in.
         self.stand_ins = {}
@@ -403,6 +404,17 @@ class MainWindow(QMainWindow):
         if removed:
             notes.append(f"removed: {', '.join(removed)}")
         return notes + lost
+
+    def device_label(self, identity):
+        """What a device list would show for a device it does not list, from its identity.
+
+        An identity is "<host API>: <name>" (`Device.identity`). The lists name the host API
+        too while every device is shown.
+        """
+        host_api, separator, name = identity.partition(": ")
+        if not separator:
+            return identity
+        return f"{name} [{host_api}]" if self.show_all_devices else name
 
     def device_pickers(self):
         """Every device list: (route index, "input" or "output", its DevicePicker)."""
@@ -1002,8 +1014,15 @@ class MainWindow(QMainWindow):
             notes += [f"{label}: {note}" if several else note for note in route_notes]
             panel.apply_preset(values)
             for side, picker in (("input", panel.input), ("output", panel.output)):
-                if not picker.restore(route[f"{side}_device"], route[f"{side}_channel"]):
-                    missing.append(f"the {side} device{of_route}")
+                identity, channel = route[f"{side}_device"], route[f"{side}_channel"]
+                if picker.restore(identity, channel):
+                    continue
+                missing.append(f"the {side} device{of_route}")
+                if isinstance(identity, str) and picker.identity() != identity:
+                    # Not plugged in. It stays the choice, as after a refresh that lost it:
+                    # selected again once it is back, and what the save at close keeps,
+                    # unless the user picks another device or starts on the one shown.
+                    self.stand_ins[picker] = (identity, channel, self.device_label(identity), picker.identity())
             shortcut = route["shortcut"]
             if isinstance(shortcut, str) and shortcut:
                 wanted = QKeySequence.fromString(shortcut, QKeySequence.SequenceFormat.PortableText)

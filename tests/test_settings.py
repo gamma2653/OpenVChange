@@ -10,7 +10,7 @@ from openvchange import settings
 from openvchange.__main__ import MainWindow
 from openvchange.hotkey import MOD_ALT, MOD_CONTROL
 from openvchange.settings import DamagedSettings, SettingsError
-from tests.fakes import MME, WASAPI, FakePyAudio, device
+from tests.fakes import DEFAULT_DEVICES, MME, WASAPI, FakePyAudio, device
 
 # --- the file ------------------------------------------------------------------
 
@@ -200,6 +200,115 @@ def test_a_device_that_is_gone_is_mentioned_and_the_rest_is_restored(qapp):
     assert w.route.gain_slider.value() == 5
     assert w.status_label.text() == "Status: Stopped (the output device used last time was not found)"
     w.close()
+
+
+CABLE = "CABLE Input (VB-Audio Virtual Cable)"
+CABLE_IDENTITY = f"Windows WASAPI: {CABLE}"
+
+
+def launch_without_the_cable(w: MainWindow) -> MainWindow:
+    """Close with the cable as the output of the route, unplug it, and open the app again."""
+    assert w.route.output.select(CABLE_IDENTITY)
+    w.close()
+    FakePyAudio.devices = [d for d in DEFAULT_DEVICES if d["name"] != CABLE]
+    return MainWindow()
+
+
+def test_a_device_missing_at_launch_is_remembered_at_close(qapp, settings_path):
+    w = launch_without_the_cable(MainWindow())
+    assert w.route.output.device.currentText() == "Speakers (Realtek)"
+
+    w.close()
+
+    # Not the speakers shown in its place: the next launch with the cable plugged in uses it.
+    assert json.loads(settings_path.read_text(encoding="utf-8"))["routes"][0]["output_device"] == CABLE_IDENTITY
+
+
+def test_a_device_missing_at_launch_is_selected_once_it_is_plugged_in(qapp):
+    w = launch_without_the_cable(MainWindow())
+
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    w.on_devices_changed()
+
+    assert w.route.output.identity() == CABLE_IDENTITY
+    assert w.status_label.text() == (
+        f'Status: Devices changed (plugged in: "{CABLE}"; the output device, "{CABLE}", is back and selected again)'
+    )
+    w.close()
+
+
+def test_a_device_missing_at_launch_is_named_as_its_list_would_show_it(qapp):
+    w = MainWindow()
+    w.set_show_all_devices(True)
+    w = launch_without_the_cable(w)
+    assert w.route.output.device.currentText() == "Speakers (Realtek) [Windows WASAPI]"
+
+    w.route.refresh_devices_button.click()  # still not there: it stays the choice
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    w.route.refresh_devices_button.click()
+
+    assert w.route.output.identity() == CABLE_IDENTITY
+    assert w.status_label.text() == (
+        "Status: Found 2 input and 3 output devices "
+        f'(the output device, "{CABLE} [Windows WASAPI]", is back and selected again)'
+    )
+    w.close()
+
+
+def test_a_device_missing_at_launch_keeps_its_channel(qapp, settings_path):
+    w = MainWindow()
+    assert w.route.output.restore(CABLE_IDENTITY, 1)
+    w = launch_without_the_cable(w)
+
+    w.close()
+
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))["routes"][0]
+    assert (saved["output_device"], saved["output_channel"]) == (CABLE_IDENTITY, 1)
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    w = MainWindow()
+    assert w.route.output.identity() == CABLE_IDENTITY
+    assert w.route.output.channel.currentText() == "Ch 2"
+    w.close()
+
+
+def test_a_device_picked_in_place_of_one_missing_at_launch_is_the_choice(qapp, settings_path):
+    w = MainWindow()
+    w.set_show_all_devices(True)
+    w = launch_without_the_cable(w)
+    assert w.route.output.select("MME: Speakers (MME)")
+
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    w.route.refresh_devices_button.click()
+
+    assert w.route.output.identity() == "MME: Speakers (MME)"
+    w.close()
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved["routes"][0]["output_device"] == "MME: Speakers (MME)"
+
+
+def test_a_saved_device_that_is_not_text_is_not_kept(qapp, settings_path):
+    MainWindow().close()
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    saved["routes"][0]["output_device"] = 5
+    settings_path.write_text(json.dumps(saved))
+
+    w = MainWindow()
+
+    assert w.status_label.text() == "Status: Stopped (the output device used last time was not found)"
+    w.close()
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved["routes"][0]["output_device"] == "Windows WASAPI: Speakers (Realtek)"
+
+
+def test_starting_on_the_device_shown_in_place_of_a_missing_one_makes_it_the_choice(qapp, settings_path):
+    w = launch_without_the_cable(MainWindow())
+
+    w.on_start()
+    w.on_stop()
+    w.close()
+
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved["routes"][0]["output_device"] == "Windows WASAPI: Speakers (Realtek)"
 
 
 @pytest.mark.parametrize(
@@ -497,6 +606,9 @@ def test_a_saved_channel_too_large_for_any_device_counts_as_gone(qapp, settings_
     assert w.routes[1].input.channel.currentText() == "All"
     assert w.routes[1].output.channel.currentText() == "Ch 2"
     w.close()
+
+    # The device is listed, so it is not kept as missing: the channel is not saved again.
+    assert json.loads(settings_path.read_text())["routes"][1]["input_channel"] is None
 
 
 def test_a_remembered_shortcut_that_is_now_taken_names_its_route(qapp, settings_path, fake_hotkeys):
