@@ -220,7 +220,7 @@ class AudioProcessor(QObject):
                 str(self.pa.get_host_api_info_by_index(i)["name"]) for i in range(self.pa.get_host_api_count())
             ]
             count = self.pa.get_device_count()
-        except Exception as e:  # PortAudio raises several unrelated types
+        except (OSError, ValueError) as e:  # how PyAudio reports a PortAudio error
             logger.warning("PortAudio could not list the devices: %s", describe(e))
             return []
         wasapi = next((i for i, name in enumerate(host_apis) if "WASAPI" in name), None)
@@ -237,7 +237,7 @@ class AudioProcessor(QObject):
                     input_channels=int(info["maxInputChannels"]),
                     output_channels=int(info["maxOutputChannels"]),
                 )
-            except Exception as e:
+            except (OSError, ValueError) as e:  # PortAudio's error, or a value that is not a number
                 logger.warning("Leaving out device %d, which PortAudio could not describe: %s", index, describe(e))
                 continue
             if not all_host_apis and wasapi is not None and host_api != wasapi:
