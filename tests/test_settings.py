@@ -641,6 +641,7 @@ def test_a_remembered_shortcut_that_is_now_taken_names_its_route(qapp, settings_
         ({"routes": [{"shortcut": 5}]}, 'the "shortcut" of route 1 is not text'),
         ({"routes": [{}, {"shortcut": ["Ctrl", "E"]}]}, 'the "shortcut" of route 2 is not text'),
         ({"routes": [{}, {}, {"shortcut": False}]}, 'the "shortcut" of route 3 is not text'),
+        ({"routes": [{"preset": None}]}, 'the "preset" of route 1 is not a JSON object'),
     ],
 )
 def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, settings_path, change, reason):
@@ -668,6 +669,7 @@ def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, set
         ({"routes": [{}, {"shortcut": {"key": "E"}}]}, 'the "shortcut" of route 2 is not text'),
         ({"effects_shortcut": True}, '"effects_shortcut" is not text'),
         ({"routes": [{"name": 5}]}, 'the "name" of route 1 is not text'),
+        ({"routes": [{}, {"preset": [1, 2]}]}, 'the "preset" of route 2 is not a JSON object'),
     ],
 )
 def test_settings_routes_names_what_is_wrong_and_where(data, reason):
@@ -713,7 +715,8 @@ def test_a_wrong_value_on_any_route_refuses_the_whole_file(qapp, settings_path):
     w = MainWindow()
 
     assert w.status_label.text() == (
-        "Status: Your saved settings could not be restored: 'gain' must be a whole number, not the text \"loud\". "
+        "Status: Your saved settings could not be restored: "
+        "route 2: 'gain' must be a whole number, not the text \"loud\". "
         "It was kept as settings.json.bad"
     )
     assert len(w.routes) == 1

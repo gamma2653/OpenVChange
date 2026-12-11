@@ -108,7 +108,8 @@ def routes(data: dict) -> list[dict]:
     """The routes in saved settings, checked for their form.
 
     A route is {"name", "input_device", "input_channel", "output_device", "output_channel",
-    "shortcut", "preset"}, where the preset holds its settings and is not checked here.
+    "shortcut", "preset"}, where the preset is a JSON object, or absent, whose settings are
+    not checked here.
     The name is text, empty for a route known by its number; files without one give "".
     The shortcut is text (Qt's portable form), or absent or null for none. A device that
     is not text is left to the window, which counts it as not found.
@@ -150,6 +151,8 @@ def routes(data: dict) -> list[dict]:
         for key in ("name", "shortcut"):
             if not is_text(route.get(key)):
                 raise DamagedSettings(f'the file is damaged: the "{key}" of route {number} is not text')
+        if not isinstance(route.get("preset", {}), dict):
+            raise DamagedSettings(f'the file is damaged: the "preset" of route {number} is not a JSON object')
     return [
         {
             "name": route.get("name") or "",

@@ -996,7 +996,15 @@ class MainWindow(QMainWindow):
             routes = settings.routes(saved)
             # The whole file is checked before anything is applied.
             fields = self.route.preset_fields()
-            checked = [presets.check(route["preset"], fields) for route in routes]
+            checked = []
+            for number, route in enumerate(routes, start=1):
+                try:
+                    checked.append(presets.check(route["preset"], fields))
+                except presets.PresetError as e:
+                    if "routes" not in saved:
+                        raise  # a file from before there were routes has one preset
+                    # Which route, as settings.routes() says for the rest of the file.
+                    raise presets.PresetError(f"route {number}: {e}") from e
         except (settings.SettingsError, presets.PresetError) as e:
             logger.warning("Could not restore settings from %s: %s", self.settings_path, e)
             status = f"Status: Your saved settings could not be restored: {e}"

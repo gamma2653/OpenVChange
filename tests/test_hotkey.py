@@ -327,6 +327,21 @@ def test_shift_and_a_digit_alone_are_refused_by_the_digit_they_are(window, windo
     assert window.route.hotkey_edit.keySequence().isEmpty()
 
 
+def test_other_presses_in_the_field_are_recorded_by_qt(window, windows_keys):
+    press(window.route.hotkey_edit, Qt.Key.Key_E, CTRL | ALT, 0x45, "")
+
+    assert window.route.hotkey_edit.keySequence() == keys("Ctrl+Alt+E")
+
+
+def test_without_windows_key_codes_shift_and_a_digit_are_left_to_qt(window, monkeypatch):
+    monkeypatch.setattr(ShortcutEdit, "windows_keys", False)
+
+    press(window.route.hotkey_edit, Qt.Key.Key_Exclam, CTRL | SHIFT, 0x31, "!")
+
+    assert window.route.hotkey_edit.keySequence() != keys("Ctrl+Shift+1")
+    assert window.route.hotkey.backend.registered == {}
+
+
 def test_a_shortcut_with_shift_and_a_digit_survives_a_restart(qapp, settings_path, windows_keys):
     w = MainWindow()
     press(w.route.hotkey_edit, Qt.Key.Key_At, ALT | SHIFT, 0x32, "@")
