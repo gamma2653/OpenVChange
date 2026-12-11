@@ -1,0 +1,76 @@
+name: Package
+
+# Build the Windows executable as a release does, and check that it starts. The tests
+# run from source, so a change to the spec, the dependencies or the assets can break
+# the executable while every test passes; without this, nothing would show it until
+# a release was built.
+#
+# Pull requests run it when they change what goes into the build. Every push to main
+# runs it, so a change elsewhere that breaks the build (an import PyInstaller misses)
+# is caught there, before a release.
+
+on:
+  pull_request:
+    paths:
+      - openvchange.spec
+      - pyproject.toml
+      - poetry.lock
+      - openvchange/assets/**
+      - openvchange/resources.py
+      - scripts/**
+      - .github/workflows/package.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and start the executable
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      # The locked NumPy (1.26) publishes no wheels for Python 3.13. There it is
+      # compiled from source, which takes six minutes. Releases use 3.12 too.
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Poetry
+        run: python -m pip install "poetry>=2,<3"
+
+      - name: Install dependencies
+        run: poetry install --with dev --no-interaction
+
+      - name: Build executable
+        run: poetry run pyinstaller --noconfirm openvchange.spec
+
+      # Checks the version details, then starts the executable on the runner's
+      # desktop, waits for its main window and ends it. A one-file build unpacks
+      # itself first, and a first start of a new program on a runner can be slow,
+      # hence the long timeout.
+      - name: Check executable
+        run: poetry run python scripts/check_exe.py --timeout 120
+
+      # Kept also when the check fails, since that is when it is wanted most.
+      - name: Upload executable
+        if: ${{ !cancelled() && hashFiles('dist/*.exe') != '' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: OpenVChange-exe
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 14

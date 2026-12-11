@@ -122,6 +122,11 @@ jobs:
       - name: Build executable
         run: poetry run pyinstaller --noconfirm openvchange.spec
 
+      # Never publish an executable that does not start: this starts it on the runner's
+      # desktop, waits for its main window and ends it (see scripts/check_exe.py).
+      - name: Check executable
+        run: poetry run python scripts/check_exe.py --timeout 120
+
       - name: Write release notes
         run: node scripts/release-notes.mjs "$VERSION" release-notes.md
 

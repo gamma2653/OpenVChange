@@ -145,6 +145,16 @@ The executable is not code-signed, so Windows SmartScreen warns the first time i
 
 The result is a single self-contained `dist/OpenVChange-<version>.exe`, where the version comes from `pyproject.toml`. The spec file trims unused Qt modules, so the build is roughly 34 MB. Because it is a one-file build, the exe unpacks itself to a temp directory on launch, so the first window takes a few seconds to appear.
 
+To check the build:
+
+```bash
+poetry run python scripts/check_exe.py
+```
+
+It checks that `dist/OpenVChange-<version>.exe` is there, that Windows shows the name and version it was built for under **Properties > Details**, and that it starts. It starts the exe with a new, empty settings folder, so your own settings and presets are neither read nor changed, waits up to a minute for the main window (`--timeout` changes that), checks that it is still running a few seconds later, and then ends it. It looks for the window on the desktop, so run it in a normal Windows session, with no OpenVChange window open. Give another path to check an executable elsewhere.
+
+On GitHub, the **Package** workflow (`.github/workflows/package.yml`) builds and checks the executable for every pull request that changes the spec, the dependencies, the assets, or the scripts, and after every push to `main`. The executable is kept with the run as the `OpenVChange-exe` artifact for 14 days, so a build can be tried without releasing it.
+
 ## Development
 
 ```bash
@@ -152,9 +162,10 @@ poetry install --with dev
 poetry run ruff check .   # lint
 poetry run pytest         # test
 poetry run python scripts/benchmark.py   # time the effects against the real-time budget
+npm test                  # test the release scripts (Node 22.11+; nothing to install)
 ```
 
-The tests run without a display and never open a real audio device, so they are safe to run anywhere. Both commands run in CI on every pull request.
+The tests run without a display and never open a real audio device, so they are safe to run anywhere. Lint, the tests, and the tests of the release scripts run in CI on every pull request.
 
 ## Releasing
 
@@ -168,7 +179,7 @@ npm run changeset    # describe a change and pick patch, minor, or major
 Commit the generated file in `.changeset/` along with your change. After that, releases are automatic:
 
 1. Pushing to `main` with pending changesets opens or updates a **Version OpenVChange** pull request. It bumps the version everywhere it appears and writes `CHANGELOG.md`.
-2. Merging that pull request builds the Windows executable and publishes a GitHub release tagged `v<version>`, with the executable attached and the changelog entry as release notes.
+2. Merging that pull request builds the Windows executable, checks that it starts (`scripts/check_exe.py`), and publishes a GitHub release tagged `v<version>`, with the executable attached and the changelog entry as release notes.
 
 Versions below 1.0.0 are published as pre-releases. The workflow lives in `.github/workflows/release.yml`.
 
