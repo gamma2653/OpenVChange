@@ -55,14 +55,14 @@ class LogFile(logging.handlers.RotatingFileHandler):
         # After a rename failed: the size of the file at which to try again.
         self.retry_at = 0
 
-    def shouldRollover(self, record: logging.LogRecord) -> bool:  # noqa: N802 - the name logging calls
+    def shouldRollover(self, record: logging.LogRecord) -> bool:
         if self.retry_at and self.stream is not None:
             self.stream.seek(0, 2)
             if self.stream.tell() < self.retry_at:
                 return False
         return super().shouldRollover(record)
 
-    def doRollover(self) -> None:  # noqa: N802 - the name logging calls
+    def doRollover(self) -> None:
         try:
             super().doRollover()
         except OSError:

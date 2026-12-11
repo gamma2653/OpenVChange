@@ -190,7 +190,7 @@ def raise_unhandled(error):
     """Hand an exception to sys.excepthook, as Python and Qt do with one nothing caught."""
     try:
         raise error
-    except BaseException:
+    except type(error):
         sys.excepthook(*sys.exc_info())
 
 
