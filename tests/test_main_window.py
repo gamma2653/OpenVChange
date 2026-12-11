@@ -1141,6 +1141,48 @@ def test_starting_on_what_replaced_a_device_makes_it_the_choice(window):
     assert window.route.output.device.currentText() == "Speakers (Realtek)"
 
 
+NO_LOOK = "no devices could be listed: PortAudio could not be started (Unanticipated host error)"
+
+
+def test_a_device_change_that_cannot_look_names_no_device_as_removed(window):
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+
+    window.on_devices_changed()
+
+    # Nothing was unplugged: nothing could be listed, and the reason comes first.
+    assert window.status_label.text() == (
+        f'Status: Devices changed ({NO_LOOK}; the input device, "Microphone (USB Audio)", is not listed any more: '
+        'no other input device was found; the output device, "Speakers (Realtek)", is not listed any more: '
+        "no other output device was found)"
+    )
+
+
+def test_the_first_device_change_that_can_look_again_names_no_device_as_plugged_in(window):
+    FakePyAudio.init_error = OSError("Unanticipated host error", -9999)
+    window.on_devices_changed()
+    FakePyAudio.init_error = None
+
+    window.on_devices_changed()
+
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+    assert window.route.output.device.currentText() == "Speakers (Realtek)"
+    assert window.status_label.text() == (
+        'Status: Devices changed (the input device, "Microphone (USB Audio)", is back and selected again; '
+        'the output device, "Speakers (Realtek)", is back and selected again)'
+    )
+
+
+def test_with_every_device_shown_a_device_change_names_devices_as_the_lists_do(window):
+    window.route.show_all_devices_checkbox.setChecked(True)
+    FakePyAudio.devices = [*DEFAULT_DEVICES, device("Headset Microphone", MME, inputs=1, outputs=0), HEADSET]
+
+    window.on_devices_changed()
+
+    assert window.status_label.text() == (
+        'Status: Devices changed (plugged in: "Headset Microphone [MME]", "Headset Microphone [Windows WASAPI]")'
+    )
+
+
 def test_a_change_to_no_listed_device_is_not_mentioned(window):
     FakePyAudio.devices = [*DEFAULT_DEVICES, device("Line In (MME)", MME, inputs=2, outputs=0)]
 
