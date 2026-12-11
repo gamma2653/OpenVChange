@@ -5,9 +5,10 @@ name: Package
 # the executable while every test passes; without this, nothing would show it until
 # a release was built.
 #
-# Pull requests run it when they change what goes into the build. Every push to main
-# runs it, so a change elsewhere that breaks the build (an import PyInstaller misses)
-# is caught there, before a release.
+# Pull requests run it when they change what goes into the build: the app code (an
+# import of a Qt module the spec leaves out, or one PyInstaller misses, breaks only the
+# executable), its assets, the spec, the dependencies, or the check itself. Every push
+# to main runs it too, so nothing reaches a release unbuilt.
 
 on:
   pull_request:
@@ -15,9 +16,8 @@ on:
       - openvchange.spec
       - pyproject.toml
       - poetry.lock
-      - openvchange/assets/**
-      - openvchange/resources.py
-      - scripts/**
+      - openvchange/**
+      - scripts/check_exe.py
       - .github/workflows/package.yml
   push:
     branches: [main]
