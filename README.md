@@ -81,7 +81,7 @@ A **scene** is a whole setup kept under a name: every route, with its name, its 
 
 - Level meters for input and output, on a decibel scale, with a marker for the highest recent peak and a light that shows clipping
 - **Dropouts**, under the meters, counts how many times the audio of the route skipped since audio last started (**Start**, or a reconnect after a lost device): a device asked for audio that was not ready, or audio came faster than it was taken. If it keeps counting, raise the buffer size under **Advanced Settings**
-- **Enable Effects** switches the whole chain of a route off and passes its input through untouched
+- **Enable Effects** switches the whole chain of a route off and passes its input through untouched. Switching it back on starts the effects afresh: nothing said before is played again through the delay or the pitch shifter
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**, and turn it off there with **Remove**; each route can have one. Windows only
 - A shortcut with Shift and a digit, such as Ctrl+Shift+1, is recorded as that digit, whatever symbol the keyboard types with Shift
 - The routes, with their names, devices, settings, shortcuts, and whether they are muted, are remembered between launches

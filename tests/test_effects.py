@@ -74,6 +74,21 @@ def test_bypass_clears_filter_state_so_reenabling_starts_clean():
     assert p.effects.filter_states == {}
 
 
+@pytest.mark.parametrize("settings", [{"delay_ms": 250.0}, {"pitch_semitones": 5.0}])
+def test_reenabling_effects_never_plays_audio_from_before_the_bypass(settings):
+    p = make_processor(**settings)
+    process(p, voice_like(0.5))
+    p.routes[0].effects_enabled = False
+    process(p, voice_like(0.5, seed=1))
+
+    p.routes[0].effects_enabled = True
+    out = process(p, np.zeros(SAMPLE_RATE // 2))
+
+    # Only silence went in since the effects came back, so only silence comes out, not
+    # the voice the delay line or the pitch shifter held from before.
+    assert not out.any()
+
+
 def test_neutral_chain_only_soft_clips():
     x = sine(300.0, 0.5)
     out = process(make_processor(), x)
@@ -184,6 +199,22 @@ def test_the_longest_delay_is_ten_seconds_at_every_sample_rate(sample_rate):
     assert np.flatnonzero(out).tolist() == [10 * sample_rate]
 
 
+def test_a_delay_turned_up_from_zero_starts_from_what_came_just_before():
+    chain = make_processor(delay_ms=250.0).effects
+    chain.process(np.full(SAMPLE_RATE, 0.5, dtype=np.float32))
+    chain.set_delay(0.0)
+    recent = sine(300.0, 0.2).astype(np.float32)
+    chain.process(recent)
+
+    chain.set_delay(250.0)
+    out = chain.process(np.zeros(SAMPLE_RATE // 2, dtype=np.float32))
+
+    # The last quarter second before the delay came back, not what it held before it went.
+    shift = int(0.25 * SAMPLE_RATE)
+    np.testing.assert_allclose(out[:shift], np.tanh(recent[-shift:]), atol=1e-6)
+    assert not out[shift:].any()
+
+
 # --- pitch ---------------------------------------------------------------------
 
 
@@ -204,6 +235,19 @@ def test_pitch_shifts_below_a_tenth_of_a_semitone_are_skipped():
     x = voice_like(0.3)
     out = process(make_processor(pitch_semitones=0.05), x)
     assert np.array_equal(out, process(make_processor(), x))
+
+
+def test_a_pitch_shift_used_again_does_not_replay_what_it_held_before():
+    chain = make_processor(pitch_semitones=5.0).effects
+    chain.process(voice_like(0.5).astype(np.float32))
+    chain.set_pitch(0.0)
+    # One buffer longer than the pitch shifter's line.
+    chain.process(np.zeros(SAMPLE_RATE // 2, dtype=np.float32))
+
+    chain.set_pitch(5.0)
+    out = chain.process(np.zeros(4096, dtype=np.float32))
+
+    assert not out.any()
 
 
 @pytest.mark.parametrize("voices", [1, 3, 8])
@@ -408,6 +452,31 @@ def test_deesser_is_skipped_when_the_band_does_not_fit_the_sample_rate():
     chain = make_processor(sample_rate=12000, **DEESSER).effects
     x = sine(3000.0, 0.5, sample_rate=12000).astype(np.float32)
     assert np.array_equal(chain.apply_deesser(x), x)
+
+
+TOGGLED = {
+    "expander": EXPANDER,
+    "compressor": {"compressor_enabled": True, "compressor_threshold_db": -30.0},
+    "deesser": {**DEESSER, "deesser_threshold_db": -30.0},
+}
+
+
+@pytest.mark.parametrize("effect", sorted(TOGGLED))
+def test_a_dynamics_effect_switched_off_and_on_again_starts_afresh(effect):
+    loud = (sine(300.0, 0.5) + sine(SIBILANCE_HZ, 0.3)).astype(np.float32)
+    quiet = (0.3 * voice_like(0.5)).astype(np.float32)
+    switch = f"set_{effect}_enabled"
+
+    chain = make_processor(**TOGGLED[effect]).effects
+    chain.process(loud)
+    getattr(chain, switch)(False)
+    chain.process(np.zeros(SAMPLE_RATE // 10, dtype=np.float32))
+    getattr(chain, switch)(True)
+    out = chain.process(quiet)
+
+    # What it measured on the loud passage before it was switched off is forgotten.
+    fresh = make_processor(**TOGGLED[effect]).effects
+    assert np.array_equal(out, fresh.process(quiet))
 
 
 # --- whole chain ---------------------------------------------------------------

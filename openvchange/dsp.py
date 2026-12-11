@@ -67,6 +67,19 @@ def delay_buffer_size(sample_rate: int) -> int:
     return int(DELAY_MAX_MS * sample_rate / 1000) + 1
 
 
+def write_line(line: npt.NDArray[np.float32], position: int, data: npt.NDArray[np.floating]) -> int:
+    """Write `data` into a circular line from `position` on. Returns where the next sample goes.
+
+    Only the last `len(line)` samples can stay in the line, so only those are written.
+    """
+    size = len(line)
+    n = len(data)
+    kept = data[n - size :] if n > size else data
+    start = (position + n - len(kept)) % size
+    line[(start + np.arange(len(kept))) % size] = kept
+    return (position + n) % size
+
+
 # Gain of a fully closed gate. Low enough to be inaudible, and finite so that the
 # gate takes the same time to open however long it has been closed.
 EXPANDER_FLOOR_DB = -80.0
@@ -151,6 +164,13 @@ class EffectsChain:
         self.pitch_num_voices = 4
         self.pitch_read_pos = [0.0] * self.pitch_num_voices
         self.pitch_fade_pos = [i / self.pitch_num_voices for i in range(self.pitch_num_voices)]
+        # Set while the pitch is left alone. The line is still fed then, and the voices
+        # are placed behind the newest audio again when the shift is next used.
+        self.pitch_idle = False
+
+        # Set by the bypass (reset_effect_states): the delay line and the pitch line hold
+        # audio from before it, which must never be heard once the effects are back.
+        self.lines_stale = False
 
         # Formants (in semitones). At 0 they are left where the pitch shifter puts
         # them, which is shifted along with the pitch. With `formant_preserve` they
@@ -171,22 +191,51 @@ class EffectsChain:
     def reset(self) -> None:
         """Return to a clean state, as when a stream starts. Settings are kept."""
         self.reset_effect_states()
+        self.clear_lines()
+
+    def clear_lines(self) -> None:
+        """Empty the delay line and the pitch shifter's line, as when a stream starts."""
         self.delay_buffer = np.zeros(self.delay_buffer_size, dtype=np.float32)
         self.delay_write_pos = 0
         self.pitch_buffer = np.zeros(self.pitch_buffer_size, dtype=np.float32)
         self.pitch_write_pos = self.pitch_buffer_size // 2
-        self.pitch_read_pos = [0.0] * self.pitch_num_voices
+        self.place_pitch_voices()
+        self.lines_stale = False
+
+    def place_pitch_voices(self) -> None:
+        """Put every voice half the line behind the newest audio, with their fades spread out."""
+        behind = float((self.pitch_write_pos - self.pitch_buffer_size // 2) % self.pitch_buffer_size)
+        self.pitch_read_pos = [behind] * self.pitch_num_voices
         self.pitch_fade_pos = [i / self.pitch_num_voices for i in range(self.pitch_num_voices)]
+        self.pitch_idle = False
 
     def reset_effect_states(self) -> None:
-        """Clear filter/envelope state so the chain restarts cleanly."""
+        """Forget what the effects remember, so that the chain restarts cleanly.
+
+        The bypass calls this on every buffer, so it stays cheap: filter and envelope
+        state are cleared at once, and the delay and pitch lines are only marked, for
+        `process()` to empty before the next buffer it processes.
+        """
         self.filter_states = {}
         self.formant_shifter.reset()
+        self._rest_expander()
+        self._rest_compressor()
+        self._rest_deesser()
+        self.gain_smoothed = self.gain_target
+        self.lines_stale = True
+
+    # What each dynamics effect starts from. An effect that is switched off goes back to
+    # it, so switching it on again starts afresh and not from what it heard back then.
+    def _rest_expander(self) -> None:
         self.expander_level = 0.0
         self.expander_gain_db = 0.0
+
+    def _rest_compressor(self) -> None:
         self.compressor_envelope_db = -60.0
+
+    def _rest_deesser(self) -> None:
         self.deesser_envelope = 0.0
-        self.gain_smoothed = self.gain_target
+        self.filter_states.pop("deesser_band", None)
 
     def set_gain(self, gain_db: float) -> None:
         self.gain_target = 10 ** (gain_db / 20)
@@ -219,10 +268,9 @@ class EffectsChain:
         self.deesser_enabled = enabled
 
     def set_pitch_num_voices(self, num: int) -> None:
-        """Set the number of pitch shift voices and reinitialize arrays."""
+        """Set the number of pitch shift voices and place them all again."""
         self.pitch_num_voices = num
-        self.pitch_read_pos = [0.0] * self.pitch_num_voices
-        self.pitch_fade_pos = [i / self.pitch_num_voices for i in range(self.pitch_num_voices)]
+        self.place_pitch_voices()
 
     def set_delay(self, ms: float) -> None:
         """Set delay in milliseconds (0 to DELAY_MAX_MS)."""
@@ -292,6 +340,7 @@ class EffectsChain:
         The gain then opens at the attack speed and closes at the release speed.
         """
         if not self.expander_enabled:
+            self._rest_expander()
             return data
 
         threshold = self.expander_threshold
@@ -332,10 +381,10 @@ class EffectsChain:
         exceeds the threshold, up to the reduction setting. Everything outside the
         band passes unchanged.
         """
-        if not self.deesser_enabled:
+        if not self.deesser_enabled or DEESSER_CENTER_HZ >= 0.45 * self.sample_rate:
+            # Off, or the band does not fit below half the sample rate.
+            self._rest_deesser()
             return data
-        if DEESSER_CENTER_HZ >= 0.45 * self.sample_rate:
-            return data  # the band does not fit below half the sample rate
 
         samples = data.astype(np.float64)
         band = self.filtered("deesser_band", samples, filters.bandpass, DEESSER_CENTER_HZ, DEESSER_Q)
@@ -360,6 +409,7 @@ class EffectsChain:
     def apply_compressor(self, data: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
         """Apply dynamic range compression with attack/release."""
         if not self.compressor_enabled:
+            self._rest_compressor()
             return data
 
         attack_coeff = time_coefficient(self.compressor_attack_ms, self.sample_rate)
@@ -394,9 +444,16 @@ class EffectsChain:
         Each pointer has an independent fade phase that controls its amplitude.
         When the fade of a pointer reaches zero, it resets to a new position.
         More pointers = smoother sound with less artifacts.
+
+        Below a tenth of a semitone `data` is passed on as it is, but still written into
+        the line, so that the voices read recent audio when the shift is used again.
         """
         if abs(self.pitch_semitones) < 0.1:
+            self.pitch_write_pos = write_line(self.pitch_buffer, self.pitch_write_pos, data)
+            self.pitch_idle = True
             return data
+        if self.pitch_idle:
+            self.place_pitch_voices()
 
         samples = data.astype(np.float32)
         output = np.empty(len(samples), dtype=np.float32)
@@ -605,6 +662,10 @@ class EffectsChain:
         if len(data) == 0:
             return data
 
+        # The effects were bypassed: what the lines held from before must not come back.
+        if self.lines_stale:
+            self.clear_lines()
+
         # Expander/Gate (smooth envelope-based)
         data = self.apply_expander(data)
 
@@ -639,9 +700,8 @@ class EffectsChain:
         # Compressor
         data = self.apply_compressor(data)
 
-        # Apply pitch shift
-        if abs(self.pitch_semitones) >= 0.1:
-            data = self.apply_pitch_shift(data)
+        # Apply pitch shift. Left alone, it passes the data on and keeps its line fed.
+        data = self.apply_pitch_shift(data)
 
         # Apply formant shift
         data = self.apply_formant_shift(data)
@@ -649,6 +709,9 @@ class EffectsChain:
         # Apply delay
         if self.delay_ms > 0:
             data = self.apply_delay(data)
+        else:
+            # Keep the line fed, so that a delay set later starts from recent audio.
+            self.delay_write_pos = write_line(self.delay_buffer, self.delay_write_pos, data)
 
         # Apply gain (smoothed to prevent clicks)
         data = self.apply_gain(data)
