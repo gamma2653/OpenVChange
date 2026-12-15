@@ -4,7 +4,7 @@
 
 ## How it was checked
 
-<!-- Tests added or changed. For sound or devices, the hardware it was tried on. -->
+<!-- Tests added or changed. For sound or devices, the system and the hardware it was tried on. -->
 
 ## Checklist
 

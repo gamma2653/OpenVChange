@@ -5,7 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for reporting this. The version and the log are what help most.
+        Thank you for reporting this. The version, your system and the log are what help most.
+        OpenVChange is built and tested on Windows. macOS and Linux are untested, so reports from them are welcome.
   - type: input
     id: version
     attributes:
@@ -19,15 +20,28 @@ body:
     attributes:
       label: How you run it
       options:
-        - The executable from the Releases page
+        - The Windows executable from the Releases page
         - From source (poetry run openvchange)
         - An executable I built myself
     validations:
       required: true
-  - type: input
-    id: windows
+  - type: dropdown
+    id: os
     attributes:
-      label: Windows version
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: System version
+      description: Such as `Windows 11 24H2`, `macOS 15.2` or `Ubuntu 24.04`.
       placeholder: Windows 11 24H2
   - type: textarea
     id: devices
@@ -62,6 +76,6 @@ body:
     attributes:
       label: Log
       description: |
-        The part of `%APPDATA%\OpenVChange\openvchange.log` around the problem. **Open Log Folder**, at the foot of **Advanced Settings**, opens its folder.
+        The part of `openvchange.log` around the problem. **Open Log Folder**, at the foot of **Advanced Settings**, opens its folder: `%APPDATA%\OpenVChange` on Windows, `~/Library/Application Support/OpenVChange` on macOS, `~/.config/OpenVChange` on Linux (or `$XDG_CONFIG_HOME/OpenVChange`).
         Read it before you paste it: it names your devices, your routes and your preset files.
       render: text

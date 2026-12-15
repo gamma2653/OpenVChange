@@ -4,7 +4,13 @@ Thank you for helping. This file says how to set up the project, which checks a 
 
 ## Setting up
 
-OpenVChange targets Windows. The tests also run elsewhere, but the tests that need Windows are skipped there, and the app itself is only tried on Windows.
+OpenVChange is meant for Windows, macOS and Linux. Today it is built and tried on Windows only:
+
+- Releases are a Windows executable, and CI runs the Python checks on Windows.
+- The keyboard shortcuts and finding devices that are plugged in or removed without pressing **Refresh** work only on Windows.
+- macOS and Linux are untested. The app runs from source there, and its device lists show every audio system, since there is no WASAPI. The tests run there too, but the tests that need Windows are skipped.
+
+Keep code that only works on Windows behind a `sys.platform` check, as `hotkey.py`, `devicewatch.py` and `settings.py` do, so the rest of the app still runs elsewhere.
 
 You need:
 
@@ -44,7 +50,7 @@ Tests live in `tests/` and run without a display. A change in behaviour comes wi
 - **No real audio device, ever.** `tests/conftest.py` replaces `pyaudio.PyAudio` with `tests/fakes.py` for every test. Never open a real stream from a test: it would route the microphone to the speakers. A fake stream is driven by hand: `feed()` pushes a buffer into a stream that captures, `pull()` asks an output stream for its next buffer.
 - **No key presses.** A simulated key press goes to whatever has the focus on the machine. Shortcuts are tested through a fake backend and by posting the real `WM_HOTKEY` message to the thread; a key press in a widget is sent to that widget alone with `QApplication.sendEvent`.
 - **No real settings.** Every test reads and writes settings in a temporary folder (`settings_path` in `tests/conftest.py`). The log is only started by `tests/test_logs.py`.
-- **Windows-only tests** are skipped elsewhere (`windows_only` in `tests/test_hotkey.py`, `tests/test_device_watch.py` and `tests/test_check_exe_script.py`). `test_windows_accepts_and_releases_a_real_shortcut` registers a real shortcut (Ctrl+Alt+Shift+F24) for a moment, and is skipped where the `CI` environment variable is set.
+- **Windows-only tests** are skipped elsewhere (`windows_only` in `tests/test_hotkey.py`, `tests/test_device_watch.py` and `tests/test_check_exe_script.py`, and the test of the Windows settings location in `tests/test_settings.py`). `test_windows_accepts_and_releases_a_real_shortcut` registers a real shortcut (Ctrl+Alt+Shift+F24) for a moment, and is skipped where the `CI` environment variable is set.
 - **Effects** are tested by feeding synthetic signals through the engine and measuring the result (`tests/helpers.py`). The fast code in `dsp.py` and `filters.py` must match the plain sample-by-sample code in `tests/reference_dsp.py`. When you change how an effect sounds on purpose, change its reference too.
 - **Timing tests** (`tests/test_performance.py`) are loose on purpose: they catch a loop over every sample, not a slow machine. Do not tighten them.
 - **Scripts** in `scripts/` have tests too. The Python ones are loaded from their file by pytest; the Node ones are tested with Node's own runner in `tests/node/`. Each test copies the script into a new temporary folder with files of the test's own and runs it there (`tests/node/sandbox.mjs`), never against the real `package.json` or `CHANGELOG.md`.
@@ -85,10 +91,16 @@ The executable is built from `openvchange.spec`. Anything added to `openvchange/
 ## Pull requests
 
 - One subject per pull request. Keep refactors and reformatting out of a fix.
-- Say what changed and why, and how you checked it. For a change to sound or devices, say what hardware you tried it on: the tests cannot hear.
+- Say what changed and why, and how you checked it. For a change to sound or devices, say which system and what hardware you tried it on: the tests cannot hear.
 - When you change behaviour that `CLAUDE.md` or `README.md` describes, change the description in the same pull request.
 - CI has to pass before a pull request is merged.
 
 ## Reporting a bug
 
-Use the **Bug report** form on the [Issues](https://github.com/gamma2653/OpenVChange/issues/new/choose) page. The most useful thing to attach is the log: `%APPDATA%\OpenVChange\openvchange.log` (**Open Log Folder**, at the foot of **Advanced Settings**, opens its folder). Read it before you share it: it names your devices, your routes and your preset files.
+Use the **Bug report** form on the [Issues](https://github.com/gamma2653/OpenVChange/issues/new/choose) page. Say which system you use: macOS and Linux are untested, so a report from them is especially useful. The most useful thing to attach is the log, `openvchange.log` in the `OpenVChange` settings folder. **Open Log Folder**, at the foot of **Advanced Settings**, opens that folder. It is:
+
+- `%APPDATA%\OpenVChange` on Windows;
+- `~/Library/Application Support/OpenVChange` on macOS;
+- `$XDG_CONFIG_HOME/OpenVChange` on Linux, which is usually `~/.config/OpenVChange`.
+
+Read the log before you share it: it names your devices, your routes and your preset files.

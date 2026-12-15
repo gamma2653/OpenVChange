@@ -227,6 +227,8 @@ The tests run without a display and never open a real audio device, so they are 
 
 Lint, the tests and the smoke check run in CI on every pull request, on Python 3.10 (the oldest the project supports) and 3.12 (the one releases are built with). The tests of the release scripts run there too.
 
+Before you open a pull request or report a bug, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Releasing
 
 Versions and the changelog are managed with [Changesets](https://changesets.dev). This needs Node 22.11 or newer, used only for release tooling.
