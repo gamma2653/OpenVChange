@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 OpenVChange is a real-time voice changer and audio router for Windows, written in Python. It captures audio from one or more input devices, runs it along routes that each have a chain of effects of their own, and plays the results on one or more output devices. The GUI is PySide6. It is distributed as a single executable built with PyInstaller.
 
+`CONTRIBUTING.md` holds the same rules for people: setup, the checks, the testing rules, the file formats that must not break, and changesets. When a rule here changes, change it there too.
+
 ## Commands
 
 ```bash

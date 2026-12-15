@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in OpenVChange does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. The version and the log are what help most.
+  - type: input
+    id: version
+    attributes:
+      label: OpenVChange version
+      description: Shown at the foot of **Advanced Settings**, such as `OpenVChange 0.3.0`.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: run-as
+    attributes:
+      label: How you run it
+      options:
+        - The executable from the Releases page
+        - From source (poetry run openvchange)
+        - An executable I built myself
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices and routes
+      description: The input and output device of each route, as the lists show them, and whether **Show all devices** is on. Mention virtual cables or routing software (such as VB-Audio Virtual Cable or Matrix).
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Choose the preset ...
+        2. Press Start
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Include what the status line said, if anything. Hover over it to read a message that does not fit.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The part of `%APPDATA%\OpenVChange\openvchange.log` around the problem. **Open Log Folder**, at the foot of **Advanced Settings**, opens its folder.
+        Read it before you paste it: it names your devices, your routes and your preset files.
+      render: text

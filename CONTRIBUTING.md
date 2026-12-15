@@ -1,0 +1,94 @@
+# Contributing to OpenVChange
+
+Thank you for helping. This file says how to set up the project, which checks a change has to pass, and the few rules that keep the app and its users' files safe. How each module works is described in [CLAUDE.md](CLAUDE.md); read the section for the module you change before you change it.
+
+## Setting up
+
+OpenVChange targets Windows. The tests also run elsewhere, but the tests that need Windows are skipped there, and the app itself is only tried on Windows.
+
+You need:
+
+- **Python 3.10 to 3.14.** Use 3.12 if you can: releases are built with it. The locked NumPy (1.26) has no ready-made wheels for 3.13 and later, so there it is compiled from source, which needs a C compiler and takes several minutes.
+- **Poetry 2** (`python -m pip install "poetry>=2,<3"`, as CI does).
+- **Node 22.11 or newer**, only for the release tooling. The app has no JavaScript.
+
+```bash
+git clone https://github.com/gamma2653/OpenVChange.git
+cd OpenVChange
+poetry install --with dev
+poetry run openvchange
+```
+
+`npm install` is only needed to write a changeset with `npm run changeset` (see [Changesets and versions](#changesets-and-versions)). `npm test` needs nothing installed.
+
+## The checks
+
+Every pull request runs these in CI (`.github/workflows/ci.yml`), on Python 3.10 and 3.12. Run them before you push:
+
+```bash
+poetry run ruff check .          # lint
+poetry run pytest                # the tests
+poetry run openvchange --smoke   # start the app without a display, check it, and close it
+npm test                         # the tests of the release scripts
+```
+
+- **Python 3.10** is the oldest version `pyproject.toml` allows. Code that needs a newer one (`tomllib` without the `tomli` fallback, `except*`, `typing.Self`) fails there first.
+- **Lint** uses Ruff with the settings in `pyproject.toml` (lines up to 120 characters). Formatting is not checked: follow the style of the file you change, and do not reformat code your change does not touch.
+- **The smoke check** works in a temporary folder of its own and opens no audio stream, so it can run while the app is open.
+- **The Package workflow** (`.github/workflows/package.yml`) builds the executable and checks that it starts. It runs on pull requests that change `openvchange/`, the spec, the dependencies or `scripts/check_exe.py`. To check a build yourself: `poetry run pyinstaller openvchange.spec`, then `poetry run python scripts/check_exe.py`.
+
+## Writing tests
+
+Tests live in `tests/` and run without a display. A change in behaviour comes with a test that fails without it.
+
+- **No real audio device, ever.** `tests/conftest.py` replaces `pyaudio.PyAudio` with `tests/fakes.py` for every test. Never open a real stream from a test: it would route the microphone to the speakers. A fake stream is driven by hand: `feed()` pushes a buffer into a stream that captures, `pull()` asks an output stream for its next buffer.
+- **No key presses.** A simulated key press goes to whatever has the focus on the machine. Shortcuts are tested through a fake backend and by posting the real `WM_HOTKEY` message to the thread; a key press in a widget is sent to that widget alone with `QApplication.sendEvent`.
+- **No real settings.** Every test reads and writes settings in a temporary folder (`settings_path` in `tests/conftest.py`). The log is only started by `tests/test_logs.py`.
+- **Windows-only tests** are skipped elsewhere (`windows_only` in `tests/test_hotkey.py`, `tests/test_device_watch.py` and `tests/test_check_exe_script.py`). `test_windows_accepts_and_releases_a_real_shortcut` registers a real shortcut (Ctrl+Alt+Shift+F24) for a moment, and is skipped where the `CI` environment variable is set.
+- **Effects** are tested by feeding synthetic signals through the engine and measuring the result (`tests/helpers.py`). The fast code in `dsp.py` and `filters.py` must match the plain sample-by-sample code in `tests/reference_dsp.py`. When you change how an effect sounds on purpose, change its reference too.
+- **Timing tests** (`tests/test_performance.py`) are loose on purpose: they catch a loop over every sample, not a slow machine. Do not tighten them.
+- **Scripts** in `scripts/` have tests too. The Python ones are loaded from their file by pytest; the Node ones are tested with Node's own runner in `tests/node/`, in a temporary copy of the repository (`tests/node/sandbox.mjs`), never against the real `package.json` or `CHANGELOG.md`.
+
+## What must not break
+
+Users have files on disk and habits that depend on these. A change that needs to break one is a decision for the maintainer: ask in an issue first.
+
+- **File formats.** Preset keys and their units, the keys of scene files, and the keys of `settings.json` are read back by every later version. Do not rename a key or change what a value means. A scene file has a `version`: raise it and still read the old form when the form changes. `settings.json` still writes the keys of the version before routes, so an older version can read it.
+- **Slider ranges.** They are wider than most voices need, and presets rely on that. Do not narrow them.
+- **The signal processing stays apart.** `dsp.py`, `filters.py`, `formant.py` and `routing.py` must not import Qt or PyAudio (a test enforces this for `dsp.py`). They need NumPy and nothing else; do not add SciPy for a function or two, it doubles the size of the executable.
+- **The audio callback never raises,** and never returns the unprocessed input on failure: for a voice changer, leaking the real voice is worse than silence. Avoid loops over single samples there; a buffer has about 21 ms.
+- **Tell the user through the status line, and log the detail.** The packaged app has no console, so `print` reaches nobody. Use `logging` (it reaches `openvchange.log`).
+- **Files that ship with the app** are looked up through `openvchange/resources.py`, never relative to `__main__.py`. The icon is drawn by `scripts/make_icon.py`; run it again after changing the drawing, and commit what it writes.
+- **A new effect setting** needs an entry in `RoutePanel.preset_controls()`: saving, loading and checking presets all use that one list.
+
+## Changesets and versions
+
+Releases are made with [Changesets](https://changesets.dev). A change a user would notice comes with a changeset: a Markdown file in `.changeset/`, made with `npm run changeset` or written by hand:
+
+```markdown
+---
+"openvchange": patch
+---
+
+Moving the pitch slider while audio runs no longer crackles when it crosses zero.
+```
+
+- Use `patch` for a fix, `minor` for something new, `major` for a change that breaks something users rely on.
+- Write the summary for users, as the entries in `CHANGELOG.md` are: what they will notice, not which function changed.
+- A change users cannot notice (tests, CI, notes like this file) needs no changeset.
+- Never edit the version in `package.json`, `pyproject.toml` or `openvchange/__init__.py` by hand. Merging the **Version OpenVChange** pull request that the Release workflow opens sets it everywhere, and a test fails if they differ.
+
+## Packaging
+
+The executable is built from `openvchange.spec`. Anything added to `openvchange/assets/` is packed into it. If the build comes to depend on another file, add that file to the `paths` of `.github/workflows/package.yml`, or a pull request that changes it will not build the executable.
+
+## Pull requests
+
+- One subject per pull request. Keep refactors and reformatting out of a fix.
+- Say what changed and why, and how you checked it. For a change to sound or devices, say what hardware you tried it on: the tests cannot hear.
+- When you change behaviour that `CLAUDE.md` or `README.md` describes, change the description in the same pull request.
+- CI has to pass before a pull request is merged.
+
+## Reporting a bug
+
+Use the **Bug report** form on the [Issues](https://github.com/gamma2653/OpenVChange/issues/new/choose) page. The most useful thing to attach is the log: `%APPDATA%\OpenVChange\openvchange.log` (**Open Log Folder**, at the foot of **Advanced Settings**, opens its folder). Read it before you share it: it names your devices, your routes and your preset files.

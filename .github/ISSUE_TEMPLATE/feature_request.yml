@@ -1,0 +1,21 @@
+name: Feature request
+description: Something OpenVChange could do that it does not do yet.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to do
+      description: The setup or situation, such as streaming, a call, or a mix of several applications, and what you want to happen in it.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it today
+      description: What you do now instead, in OpenVChange or with other software, and what is missing or awkward about it.
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Optional. Any idea of how it could look in the app.
