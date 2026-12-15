@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QFileDialog, QTabBar
 
+from openvchange import settings
 from openvchange.__main__ import MainWindow
 from openvchange.audio import Levels
 from tests.fakes import WASAPI, device
@@ -113,6 +114,28 @@ def test_the_last_route_cannot_be_closed(window):
     window.tabs.tabCloseRequested.emit(0)
     assert tab_titles(window) == ["Route 1"]
     assert len(window.audio_processor.routes) == 1
+
+
+def test_add_route_stops_at_the_most_routes_the_settings_and_a_scene_hold(window, monkeypatch):
+    monkeypatch.setattr(settings, "MOST_ROUTES", 3)
+    window.add_route_button.click()
+    assert window.add_route_button.isEnabled()
+
+    window.add_route_button.click()
+
+    assert tab_titles(window) == ["Route 1", "Route 2", "Route 3"]
+    assert not window.add_route_button.isEnabled()
+    assert window.add_route_button.toolTip() == "OpenVChange runs at most 3 routes"
+
+    # Stopping unlocks the routes, but not past the limit.
+    window.on_start()
+    window.on_stop()
+    assert not window.add_route_button.isEnabled()
+
+    window.tabs.tabCloseRequested.emit(2)
+
+    assert window.add_route_button.isEnabled()
+    assert window.add_route_button.toolTip() == "Another way through the app, starting as a copy of the route shown"
 
 
 def test_channels_of_the_selected_device_are_offered(window):

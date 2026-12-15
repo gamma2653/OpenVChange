@@ -276,11 +276,18 @@ class AudioProcessor(QObject):
         return devices
 
     def shut_down(self) -> None:
-        """Stop the streams and release PortAudio. Safe to call more than once."""
+        """Stop the streams and release PortAudio. Safe to call more than once, and never raises.
+
+        The window calls it as it closes. PortAudio that fails to shut down is logged and let
+        go, as in refresh_devices(): trying again could only fail again.
+        """
         self.stop()
-        if self.pa is not None:
-            self.pa.terminate()
-            self.pa = None
+        previous, self.pa = self.pa, None
+        if previous is not None:
+            try:
+                previous.terminate()
+            except Exception:  # PortAudio raises several unrelated types
+                logger.exception("Could not shut PortAudio down")
 
     def refresh_devices(self) -> None:
         """Look for devices again, to find ones plugged in since the last look.

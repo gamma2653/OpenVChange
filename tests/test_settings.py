@@ -462,6 +462,21 @@ def test_closing_works_even_if_settings_cannot_be_saved(qapp, tmp_path):
     assert w.audio_processor.pa is None
 
 
+def test_closing_saves_and_lets_portaudio_go_even_if_it_cannot_be_shut_down(qapp, settings_path, monkeypatch):
+    w = MainWindow()
+    w.route.gain_slider.setValue(3)
+
+    def refuse():
+        raise OSError("Internal PortAudio error", -9986)
+
+    monkeypatch.setattr(w.audio_processor.pa, "terminate", refuse)
+
+    assert w.close()
+
+    assert w.audio_processor.pa is None
+    assert json.loads(settings_path.read_text())["preset"]["gain"] == 3
+
+
 def test_closing_twice_saves_once(qapp, settings_path):
     w = MainWindow()
     w.route.gain_slider.setValue(3)
@@ -806,6 +821,7 @@ def test_a_kept_shortcut_that_another_route_takes_is_not_saved_again(qapp, setti
         ({"routes": [{}, {"shortcut": ["Ctrl", "E"]}]}, 'the "shortcut" of route 2 is not text'),
         ({"routes": [{}, {}, {"shortcut": False}]}, 'the "shortcut" of route 3 is not text'),
         ({"routes": [{"preset": None}]}, 'the "preset" of route 1 is not a JSON object'),
+        ({"routes": [{}] * 65}, '"routes" holds 65 routes, more than the 64 this version opens'),
     ],
 )
 def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, settings_path, change, reason):
@@ -835,12 +851,17 @@ def test_routes_that_make_no_sense_are_reported_and_nothing_is_applied(qapp, set
         ({"preset": "gain"}, '"preset" is not a JSON object'),
         ({"routes": [{"name": 5}]}, 'the "name" of route 1 is not text'),
         ({"routes": [{}, {"preset": [1, 2]}]}, 'the "preset" of route 2 is not a JSON object'),
+        ({"routes": [{}] * 65}, '"routes" holds 65 routes, more than the 64 this version opens'),
     ],
 )
 def test_settings_routes_names_what_is_wrong_and_where(data, reason):
     with pytest.raises(DamagedSettings) as refused:
         settings.routes(data)
     assert str(refused.value) == f"the file is damaged: {reason}"
+
+
+def test_as_many_routes_as_add_route_allows_are_read():
+    assert len(settings.routes({"routes": [{}] * settings.MOST_ROUTES})) == settings.MOST_ROUTES
 
 
 def test_a_shortcut_may_be_left_out_or_null():
