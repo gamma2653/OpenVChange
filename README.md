@@ -15,7 +15,7 @@ The signal passes through the effects in this order. Each can be switched off or
 | Effect | What it does | Range |
 |--------|--------------|-------|
 | Expander / gate | Turns the signal down while it is quieter than the threshold, to hide background noise between words | Threshold 0 to 20 %, ratio 1.5:1 to 10:1, attack 1 to 50 ms, release 20 to 500 ms |
-| High-pass filter | Removes rumble | 20 to 500 Hz |
+| High-pass filter | Removes rumble | 20 to 500 Hz. At 20 Hz it leaves the sound as it is |
 | Low-pass filter | Removes hiss and harshness | 1 to 20 kHz |
 | Bass | Raises or lowers everything below 250 Hz | -128 to +128 dB |
 | Treble | Raises or lowers everything above 4 kHz | -128 to +128 dB |

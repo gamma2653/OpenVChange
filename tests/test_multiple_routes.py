@@ -244,6 +244,17 @@ def test_a_link_delays_the_audio_by_one_buffer_when_the_devices_take_turns(qapp)
     assert np.allclose(played[BLOCK:], x[: len(played) - BLOCK], atol=2 / 32768)
 
 
+def test_a_bypassed_route_passes_its_input_on_bit_for_bit_through_a_link(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    p.routes[0].effects_enabled = False
+    p.start()
+    x = tone(300.0, 0.9)
+
+    played = pump(p, {MIC_A: x})[SPEAKERS]
+
+    assert np.array_equal(played[BLOCK:], from_pcm(to_pcm(x))[: len(played) - BLOCK])
+
+
 def test_two_inputs_are_mixed_into_one_output(qapp):
     p = engine((MIC_A, SPEAKERS), (MIC_B, SPEAKERS))
     for route in p.routes:

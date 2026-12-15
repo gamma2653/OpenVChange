@@ -96,20 +96,61 @@ class Biquad:
 
     The terms of the sum grow as 1 / |p|^k. Long buffers are therefore cut into pieces
     short enough for that to stay within range.
+
+    What the stages hold only means something together with the coefficients it was made
+    with. The last two samples that went in and came out are therefore kept too, and a
+    change of coefficients works the stages out again from those.
     """
 
     def __init__(self, coefficients: Coefficients, first_sample: float = 0.0) -> None:
-        self.set_coefficients(coefficients)
+        self._use(coefficients)
         # Start as if the input had always been at the level of its first sample.
         # The filter then begins without a jolt.
         self.stage_one = first_sample / (1 - self.pole_one)
         settled = (self.stage_one / (1 - self.pole_two)).real
         self.stage_two = (settled, settled)  # the last output of stage two, and the one before
 
+        # The last sample that went in and the one before, and the same for what came out.
+        self.inputs = (first_sample, first_sample)
+        self.outputs = (settled * sum(self.b), settled * sum(self.b))
+
     def set_coefficients(self, coefficients: Coefficients) -> None:
-        """Change what the filter does. Its state carries over."""
+        """Change what the filter does, without a click.
+
+        The filter carries on from the last samples that went in and came out, as if the
+        new coefficients had produced them.
+        """
+        self._use(coefficients)
+        b0, b1, b2 = self.b
+        a1, a2 = self.a
+        x1, x2 = self.inputs
+        y1, y2 = self.outputs
+
+        # What the past adds to the next output, and to the one after it once the
+        # feedback of the next is taken away (the state of the transposed form).
+        next_share = b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        later_share = b2 * x1 - a2 * y1
+
+        # The outputs w1 and w2 of stage two that add the same solve
+        #     c1 * w1 + c2 * w2 = next_share
+        #     c2 * w1 + c3 * w2 = later_share
+        c1 = b1 - b0 * a1
+        c2 = b2 - b0 * a2
+        c3 = a1 * c2 - a2 * c1
+        determinant = c1 * c3 - c2 * c2
+        if determinant != 0:
+            self.stage_two = (
+                (next_share * c3 - c2 * later_share) / determinant,
+                (c1 * later_share - c2 * next_share) / determinant,
+            )
+        # It is zero only if the filter's poles and zeros cancel. Stage two is then kept.
+        self.stage_one = self.stage_two[0] - self.pole_two * self.stage_two[1]
+
+    def _use(self, coefficients: Coefficients) -> None:
+        """Take over the coefficients and what follows from them alone."""
         b, a = coefficients
         self.b = (float(b[0]), float(b[1]), float(b[2]))
+        self.a = (float(a[1]), float(a[2]))
         root = cmath.sqrt(a[1] * a[1] - 4 * a[2])
         self.pole_one = (-a[1] + root) / 2
         self.pole_two = (-a[1] - root) / 2
@@ -142,7 +183,15 @@ class Biquad:
             self.stage_one = first[-1]
             out[start + 2 : start + 2 + len(piece)] = second.real
 
+        b0, b1, b2 = self.b
+        result = b0 * out[2:] + b1 * out[1:-1] + b2 * out[:-2]
         if len(data):
             self.stage_two = (float(out[-1]), float(out[-2]))
-        b0, b1, b2 = self.b
-        return b0 * out[2:] + b1 * out[1:-1] + b2 * out[:-2]
+            self.inputs = last_two(data, self.inputs)
+            self.outputs = last_two(result, self.outputs)
+        return result
+
+
+def last_two(data: npt.NDArray[np.floating], before: tuple[float, float]) -> tuple[float, float]:
+    """The last sample of a stream and the one before it, after `data` (not empty) followed `before`."""
+    return float(data[-1]), float(data[-2]) if len(data) > 1 else before[0]

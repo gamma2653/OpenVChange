@@ -88,7 +88,12 @@ def from_pcm(audio_data: bytes) -> npt.NDArray[np.float32]:
 
 
 def to_pcm(data: npt.NDArray[np.floating]) -> bytes:
-    return (data * 32767).astype(np.int16).tobytes()
+    """Floats as 16-bit audio, rounded to the nearest step.
+
+    The scale is that of `from_pcm`, so audio that nothing changed comes back bit for bit.
+    +1.0 is one step past the largest 16-bit value, and is held at that value.
+    """
+    return np.clip(np.rint(data * 32768), -32768, 32767).astype(np.int16).tobytes()
 
 
 # The meters are told about levels this many times per second of audio. More would

@@ -4,6 +4,7 @@ import numpy as np
 import pyaudio
 import pytest
 
+from openvchange import audio
 from openvchange.audio import AudioProcessor, AudioStartError, DeviceScanError, Levels
 from tests.fakes import DEFAULT_DEVICES, WASAPI, FakePyAudio, device
 from tests.helpers import rms, sine, to_pcm
@@ -256,6 +257,22 @@ def test_callback_returns_silence_when_there_is_no_input():
     out, flag = p.pa.streams[0].callback(None, 512, {}, 0)
     assert out == b"\x00" * 1024
     assert flag == pyaudio.paContinue
+
+
+# --- 16-bit samples ----------------------------------------------------------------
+
+
+def test_every_16_bit_sample_survives_the_way_to_floats_and_back():
+    pcm = np.arange(-32768, 32768).astype(np.int16).tobytes()
+    assert audio.to_pcm(audio.from_pcm(pcm)) == pcm
+
+
+def test_samples_are_rounded_to_the_nearest_step_and_held_within_range():
+    steps = np.array([0.4, 0.6, -0.4, -0.6, 1000.7], dtype=np.float32) / 32768
+    assert np.frombuffer(audio.to_pcm(steps), dtype=np.int16).tolist() == [0, 1, 0, -1, 1001]
+
+    loud = np.array([1.0, -1.0, 1.5, -1.5], dtype=np.float32)
+    assert np.frombuffer(audio.to_pcm(loud), dtype=np.int16).tolist() == [32767, -32768, 32767, -32768]
 
 
 # --- levels for the meters ---------------------------------------------------
