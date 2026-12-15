@@ -10,7 +10,7 @@ You need:
 
 - **Python 3.10 to 3.14.** Use 3.12 if you can: releases are built with it. The locked NumPy (1.26) has no ready-made wheels for 3.13 and later, so there it is compiled from source, which needs a C compiler and takes several minutes.
 - **Poetry 2** (`python -m pip install "poetry>=2,<3"`, as CI does).
-- **Node 22.11 or newer**, only for the release tooling. The app has no JavaScript.
+- **Node 22.11 or later 22.x, 24, or 26 and newer** (the `engines` of `package.json`), only for the release tooling. The app has no JavaScript.
 
 ```bash
 git clone https://github.com/gamma2653/OpenVChange.git
@@ -23,7 +23,7 @@ poetry run openvchange
 
 ## The checks
 
-Every pull request runs these in CI (`.github/workflows/ci.yml`), on Python 3.10 and 3.12. Run them before you push:
+Every pull request runs these in CI (`.github/workflows/ci.yml`): the first three on Python 3.10 and 3.12, `npm test` on Node 24 on Ubuntu and on Windows. Run them before you push:
 
 ```bash
 poetry run ruff check .          # lint
@@ -55,7 +55,7 @@ Users have files on disk and habits that depend on these. A change that needs to
 
 - **File formats.** Preset keys and their units, the keys of scene files, and the keys of `settings.json` are read back by every later version. Do not rename a key or change what a value means. A scene file has a `version`: raise it and still read the old form when the form changes. `settings.json` still writes the keys of the version before routes, so an older version can read it.
 - **Slider ranges.** They are wider than most voices need, and presets rely on that. Do not narrow them.
-- **The signal processing stays apart.** `dsp.py`, `filters.py`, `formant.py` and `routing.py` must not import Qt or PyAudio (a test enforces this for `dsp.py`). They need NumPy and nothing else; do not add SciPy for a function or two, it doubles the size of the executable.
+- **The signal processing stays apart.** `dsp.py`, `filters.py`, `formant.py` and `routing.py` must not import Qt or PyAudio (`tests/test_dsp_module.py` checks `dsp.py`, which loads `filters.py` and `formant.py`, and `tests/test_routing.py` checks `routing.py`). They need NumPy and nothing else; do not add SciPy for a function or two, it doubles the size of the executable (`tests/test_filters.py` fails if it is loaded).
 - **The audio callback never raises,** and never returns the unprocessed input on failure: for a voice changer, leaking the real voice is worse than silence. Avoid loops over single samples there; a buffer has about 21 ms.
 - **Tell the user through the status line, and log the detail.** The packaged app has no console, so `print` reaches nobody. Use `logging` (it reaches `openvchange.log`).
 - **Files that ship with the app** are looked up through `openvchange/resources.py`, never relative to `__main__.py`. The icon is drawn by `scripts/make_icon.py`; run it again after changing the drawing, and commit what it writes.
