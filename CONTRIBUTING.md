@@ -8,7 +8,7 @@ OpenVChange is meant for Windows, macOS and Linux. Today it is built and tried o
 
 - Releases are a Windows executable, and CI runs the Python checks on Windows.
 - The keyboard shortcuts and finding devices that are plugged in or removed without pressing **Refresh** work only on Windows.
-- macOS and Linux are untested. The app runs from source there, and its device lists show every audio system, since there is no WASAPI. The tests run there too, but the tests that need Windows are skipped.
+- macOS and Linux are untested. The app is meant to run from source there, and its device lists show every audio system, since there is no WASAPI. The tests that need Windows are skipped there. PyAudio has ready-made wheels only for Windows, so on macOS and Linux `poetry install` compiles it, which needs a C compiler and PortAudio's headers (`brew install portaudio` on macOS, `portaudio19-dev` on Debian and Ubuntu).
 
 Keep code that only works on Windows behind a `sys.platform` check, as `hotkey.py`, `devicewatch.py` and `settings.py` do, so the rest of the app still runs elsewhere.
 
