@@ -47,7 +47,7 @@ Tests live in `tests/` and run without a display. A change in behaviour comes wi
 - **Windows-only tests** are skipped elsewhere (`windows_only` in `tests/test_hotkey.py`, `tests/test_device_watch.py` and `tests/test_check_exe_script.py`). `test_windows_accepts_and_releases_a_real_shortcut` registers a real shortcut (Ctrl+Alt+Shift+F24) for a moment, and is skipped where the `CI` environment variable is set.
 - **Effects** are tested by feeding synthetic signals through the engine and measuring the result (`tests/helpers.py`). The fast code in `dsp.py` and `filters.py` must match the plain sample-by-sample code in `tests/reference_dsp.py`. When you change how an effect sounds on purpose, change its reference too.
 - **Timing tests** (`tests/test_performance.py`) are loose on purpose: they catch a loop over every sample, not a slow machine. Do not tighten them.
-- **Scripts** in `scripts/` have tests too. The Python ones are loaded from their file by pytest; the Node ones are tested with Node's own runner in `tests/node/`, in a temporary copy of the repository (`tests/node/sandbox.mjs`), never against the real `package.json` or `CHANGELOG.md`.
+- **Scripts** in `scripts/` have tests too. The Python ones are loaded from their file by pytest; the Node ones are tested with Node's own runner in `tests/node/`. Each test copies the script into a new temporary folder with files of the test's own and runs it there (`tests/node/sandbox.mjs`), never against the real `package.json` or `CHANGELOG.md`.
 
 ## What must not break
 
