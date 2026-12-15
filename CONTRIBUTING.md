@@ -33,7 +33,7 @@ npm test                         # the tests of the release scripts
 ```
 
 - **Python 3.10** is the oldest version `pyproject.toml` allows. Code that needs a newer one (`tomllib` without the `tomli` fallback, `except*`, `typing.Self`) fails there first.
-- **Lint** uses Ruff with the settings in `pyproject.toml` (lines up to 120 characters). Formatting is not checked: follow the style of the file you change, and do not reformat code your change does not touch.
+- **Lint** is `ruff check` with the settings in `pyproject.toml`, which keep Ruff's default rules: errors such as unused imports, undefined names and invalid syntax. Line length and formatting are not checked. Keep lines to 120 characters (the `line-length` there), follow the style of the file you change, and do not reformat code your change does not touch.
 - **The smoke check** works in a temporary folder of its own and opens no audio stream, so it can run while the app is open.
 - **The Package workflow** (`.github/workflows/package.yml`) builds the executable and checks that it starts. It runs on pull requests that change `openvchange/`, the spec, the dependencies or `scripts/check_exe.py`. To check a build yourself: `poetry run pyinstaller openvchange.spec`, then `poetry run python scripts/check_exe.py`.
 
