@@ -30,7 +30,7 @@ from openvchange.presets import (
     reason,
     write_through,
 )
-from openvchange.settings import is_count, is_text
+from openvchange.settings import MOST_ROUTES, is_count, is_text
 
 SCENES_FOLDER = "Scenes"
 SUFFIX = ".json"
@@ -39,8 +39,6 @@ VERSION = 1
 LONGEST_NAME = 60
 # A scene is a few kilobytes per route. A file far larger than this is not one.
 LARGEST_FILE = 1024 * 1024
-# More routes than anyone wires by hand; a damaged file must not open thousands of tabs.
-MOST_ROUTES = 64
 # Preset settings a scene does not carry, and ignores in a file that has them.
 LEFT_OUT = frozenset({"buffer_size"})
 

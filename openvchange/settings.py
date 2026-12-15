@@ -17,6 +17,10 @@ APP_NAME = "OpenVChange"
 FILE_NAME = "settings.json"
 # What a settings file that could not be used is renamed to, beside it.
 DAMAGED_SUFFIX = ".bad"
+# More routes than anyone wires by hand. A file with more is damaged: it must not open
+# thousands of tabs. Scenes hold no more either, and Add Route stops here, so whatever the
+# window saves loads again.
+MOST_ROUTES = 64
 
 
 class SettingsError(Exception):
@@ -118,7 +122,7 @@ def routes(data: dict) -> list[dict]:
     is not text is left to the window, which counts it as not found.
     Settings from before there were routes name one input device, one output device,
     one shortcut (`effects_shortcut`), and one preset (`preset`, checked as a route's
-    is); they give one route.
+    is); they give one route. Otherwise there are 1 to MOST_ROUTES routes.
 
     Raises DamagedSettings if the file says something else than this. Its message says
     which value of which route is wrong, for the status line.
@@ -146,6 +150,10 @@ def routes(data: dict) -> list[dict]:
         raise DamagedSettings('the file is damaged: "routes" is not a list')
     if not saved:
         raise DamagedSettings('the file is damaged: "routes" is empty')
+    if len(saved) > MOST_ROUTES:
+        raise DamagedSettings(
+            f'the file is damaged: "routes" holds {len(saved)} routes, more than the {MOST_ROUTES} this version opens'
+        )
     for number, route in enumerate(saved, start=1):
         if not isinstance(route, dict):
             raise DamagedSettings(f"the file is damaged: route {number} is not a JSON object")

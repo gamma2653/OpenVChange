@@ -41,13 +41,14 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 
 ### Routing
 
-- A **route** is an input device, a full set of effects, and an output device. Each route has a tab of its own, with its own **Main**, **Dynamics**, and **Advanced Settings** tabs inside: nothing is shared between routes but Start and Stop. **Add Route** makes another, starting as a copy of the route shown
+- A **route** is an input device, a full set of effects, and an output device. Each route has a tab of its own, with its own **Main**, **Dynamics**, and **Advanced Settings** tabs inside: nothing is shared between routes but Start and Stop, and **Show all devices** and **Refresh**, which are on the **Main** tab of every route but apply to all of them. **Add Route** makes another, starting as a copy of the route shown
 - One input to several outputs: two routes with the same input and different outputs, each with its own effects. A microphone can go to the headphones untouched and to a virtual cable with a changed voice
 - Several inputs to one output: two routes with the same output. They are mixed, and the mix is kept below full scale
 - Devices with more than one channel can be used a channel at a time, on the way in and on the way out. That is how the many inputs and outputs of a routing matrix such as [VB-Audio Matrix](https://vb-audio.com/Matrix/) are reached. **All** takes every channel of an input, mixed, and plays on every channel of an output
 - The preset list and the preset buttons act on the route whose tab is shown
 - Double-click the tab of a route to give it a name, such as *Discord* or *Headphones*. The tab and the messages about that route use it. Leave the name empty to go back to the number. Names can be changed at any time, also while audio is running
 - Routes cannot be added, removed, or rewired while audio is running
+- There can be up to 64 routes, the most that a scene or the saved settings hold. **Add Route** is greyed out once there are that many
 - **Mute**, under the meters of a route, silences that route alone. Nothing of it is played, while its input meter still shows what comes in and the other routes play on. Its effects keep running, so unmuting picks up at once. The tab of a muted route says *(muted)*. Mute can be switched at any time, also while audio is running, and is remembered between launches. It is not part of a preset
 - **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a buffer size or number of pitch voices that a preset or **Reset to Defaults** gave it while audio ran takes effect (the two controls themselves are locked while audio runs). One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), all audio stops and the app waits for the device as it does for one that stops responding (see [Devices](#devices)); **Stop** gives up waiting
 

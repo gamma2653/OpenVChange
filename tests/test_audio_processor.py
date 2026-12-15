@@ -749,6 +749,26 @@ def test_devices_that_cannot_be_counted_are_not_listed(monkeypatch):
     assert p.list_devices() == []
 
 
+def test_shut_down_lets_portaudio_go_even_when_shutting_it_down_fails(monkeypatch):
+    p = started_processor()
+    pa = p.pa
+    stream = pa.streams[0]
+    calls = []
+
+    def refuse():
+        calls.append("terminate")
+        raise OSError("Internal PortAudio error", -9986)
+
+    monkeypatch.setattr(pa, "terminate", refuse)
+
+    p.shut_down()
+    p.shut_down()  # nothing is tried again
+
+    assert stream.closed
+    assert p.pa is None
+    assert calls == ["terminate"]
+
+
 def test_shut_down_releases_portaudio_once():
     p = started_processor()
     pa = p.pa

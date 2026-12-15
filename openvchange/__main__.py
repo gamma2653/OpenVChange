@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 # Longer names would crowd the tab bar.
 ROUTE_NAME_MAX = 40
 
+# What Add Route says while another route can be added.
+ADD_ROUTE_TIP = "Another way through the app, starting as a copy of the route shown"
+
 # How often the streams are checked while audio runs, in milliseconds.
 STREAM_CHECK_MS = 500
 
@@ -176,7 +179,7 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self.on_route_shown)
         self.tabs.tabBarDoubleClicked.connect(self.on_tab_double_clicked)
         self.add_route_button = QPushButton("Add Route")
-        self.add_route_button.setToolTip("Another way through the app, starting as a copy of the route shown")
+        self.add_route_button.setToolTip(ADD_ROUTE_TIP)
         self.add_route_button.clicked.connect(self.add_route)
         self.tabs.setCornerWidget(self.add_route_button, Qt.Corner.TopRightCorner)
         layout.addWidget(self.tabs)
@@ -298,7 +301,14 @@ class MainWindow(QMainWindow):
         self.name_routes()
 
     def name_routes(self):
-        """Name or number the tabs, and let only a route that is not the last be closed."""
+        """Name or number the tabs, let only a route that is not the last be closed, and lock what audio needs.
+
+        While audio is active, no route can be added or removed. Add Route also stops at
+        settings.MOST_ROUTES: the settings and a scene with more would be refused when read.
+        """
+        full = len(self.routes) >= settings.MOST_ROUTES
+        self.add_route_button.setEnabled(not full and not self.audio_active())
+        self.add_route_button.setToolTip(f"OpenVChange runs at most {settings.MOST_ROUTES} routes" if full else ADD_ROUTE_TIP)
         for index, panel in enumerate(self.routes):
             title = self.route_title(index)
             if panel.mute_checkbox.isChecked():
@@ -1302,7 +1312,7 @@ class MainWindow(QMainWindow):
         """Lock what cannot change while audio is running: devices, stream settings, the routes."""
         for panel in self.routes:
             panel.set_locked(locked)
-        self.add_route_button.setEnabled(not locked)
+        # Add Route and the crosses on the tabs, by audio_active(), which agrees with `locked`.
         self.name_routes()
 
     def on_audio_error(self, message):
