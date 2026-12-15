@@ -56,6 +56,11 @@ def keys(text: str) -> QKeySequence:
     return QKeySequence.fromString(text, QKeySequence.SequenceFormat.PortableText)
 
 
+def as_shown(text: str) -> str:
+    """A shortcut as messages write it: Qt's native text. On Windows and Linux that is `text`; macOS writes symbols."""
+    return keys(text).toString(QKeySequence.SequenceFormat.NativeText)
+
+
 # --- tabs ---------------------------------------------------------------------------
 
 
@@ -268,7 +273,7 @@ def test_a_shortcut_another_route_uses_is_refused(window):
     window.route.hotkey_edit.setKeySequence(keys("Ctrl+Alt+1"))
     window.route.hotkey_edit.editingFinished.emit()
 
-    assert window.status_label.text() == "Status: Ctrl+Alt+1 cannot be used: route 1 already uses it"
+    assert window.status_label.text() == f"Status: {as_shown('Ctrl+Alt+1')} cannot be used: route 1 already uses it"
     assert window.route.hotkey.sequence.isEmpty()
     assert window.route.hotkey_edit.keySequence().isEmpty()
 

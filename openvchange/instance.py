@@ -19,6 +19,7 @@ behind goes.
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile
@@ -35,6 +36,11 @@ class LockError(Exception):
     """The lock file could not be made. The app then runs without the guard, as it runs without a log."""
 
 
+def where_windows_wait() -> str:
+    """Where a window that is minimised or behind others can be found on this system."""
+    return "in the Dock" if sys.platform == "darwin" else "on the taskbar"
+
+
 class AlreadyRunning(Exception):
     """Another copy of the app holds the lock. The message is meant for the user."""
 
@@ -43,7 +49,7 @@ class AlreadyRunning(Exception):
         which = f" (process {pid})" if pid is not None else ""
         super().__init__(
             f"OpenVChange is already running{which}. Its window may be minimised or behind another "
-            "window: look for it on the taskbar. This copy closes without changing anything, since "
+            f"window: look for it {where_windows_wait()}. This copy closes without changing anything, since "
             "two copies would each save their settings over those of the other."
         )
 
