@@ -204,7 +204,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Tests take the lock twice in the test process for a second copy, and use another Python process (`tests/test_instance.py`) for a copy that runs and for one that crashed (`os._exit`, which leaves the file behind). A reused process number is tested with a lock file Qt wrote for the test process, copied where nobody holds it
 
 **`openvchange/resources.py`** and **`openvchange/assets/`** - Files that ship with the app
-- The icon is drawn by `scripts/make_icon.py`; the files in `assets/` are its output and are committed. A test fails if they no longer match the drawing
+- The icon is drawn by `scripts/make_icon.py`; the files in `assets/` are its output and are committed. A test fails if they no longer match the drawing. It compares premultiplied channels within `ICON_TOLERANCE` (3 levels), because Qt on macOS rounds some pixels of the same drawing differently from Qt on Windows
 - Look files up through `resources.py`, never relative to `__main__.py`: in the executable the entry script is not inside the package, so its folder is a different one
 - Anything added to `assets/` is packed into the executable by the spec
 
