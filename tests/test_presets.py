@@ -107,6 +107,22 @@ def test_load_refuses_an_empty_file(tmp_path):
         presets.load(path)
 
 
+def test_load_refuses_a_file_too_large_to_be_a_preset(tmp_path):
+    path = tmp_path / "p.json"
+    start, end = '{"gain": 1, "padding": "', '"}'
+    path.write_bytes((start + "x" * (presets.LARGEST_FILE + 1 - len(start) - len(end)) + end).encode())
+    with pytest.raises(PresetError, match="too large to be a preset"):
+        presets.load(path)
+
+
+def test_load_reads_a_file_of_the_largest_size(tmp_path):
+    path = tmp_path / "p.json"
+    start, end = '{"gain": 1, "padding": "', '"}'
+    path.write_bytes((start + "x" * (presets.LARGEST_FILE - len(start) - len(end)) + end).encode())
+    assert path.stat().st_size == presets.LARGEST_FILE
+    assert presets.load(path)["gain"] == 1
+
+
 def test_load_refuses_a_directory(tmp_path):
     with pytest.raises(PresetError, match="could not be read"):
         presets.load(tmp_path)

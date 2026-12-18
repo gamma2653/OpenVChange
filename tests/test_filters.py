@@ -342,6 +342,32 @@ def test_a_filter_that_is_switched_off_starts_afresh_when_switched_on_again():
     assert "bass" not in chain.filter_states
 
 
+@pytest.mark.parametrize("gains", [(12.0, -12.0), (-6.0, 128.0)])
+def test_the_treble_shelf_is_left_out_where_4_khz_is_half_the_sample_rate(gains):
+    # 8000 Hz, which headsets run at during calls, carries nothing above 4 kHz. A shelf there
+    # does nothing, and its poles sit on the unit circle, where a redesign cannot carry it on.
+    chain = EffectsChain(8000)
+    chain.reset()
+    block = noise(1024).astype(np.float32)
+
+    for gain_db in gains:
+        chain.set_treble(gain_db)
+        out = chain.process(block)
+
+        assert "treble" not in chain.filter_states
+        np.testing.assert_array_equal(out, np.tanh(block))
+
+
+def test_the_treble_shelf_is_used_where_half_the_sample_rate_is_above_4_khz():
+    chain = EffectsChain(16000)
+    chain.set_treble(6.0)
+    chain.reset()
+
+    chain.process(noise(1024).astype(np.float32))
+
+    assert "treble" in chain.filter_states
+
+
 def test_the_signal_chain_does_not_need_scipy():
     import subprocess
     import sys

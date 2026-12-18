@@ -179,6 +179,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Reads, checks, and writes presets; no Qt
 - `RoutePanel.preset_controls()` maps each preset key to its control and is the single list that saving, loading, and checking all use. A new setting only needs an entry there
 - A preset is checked in full before anything is applied. Wrong types refuse the preset; out-of-range numbers are clamped and reported
+- `load()` reads at most `LARGEST_FILE` (64 KB) and one byte more, and refuses a larger file as too large to be a preset. Every read goes through it: Load Preset, the library listing, and choosing one of the user's presets, whose file may have grown since the list was read
 - Preset keys and their units (slider units, not engine units) are a file format. Do not rename keys or change what a value means: users have presets on disk
 - The library: the user's own presets, one file each in `Presets` beside `settings.json`, named after the preset. `library()` reads and checks the whole folder and returns the files it left out, with the reason; nothing in the folder can raise. `library_name()` decides what a preset can be called: a file name Windows allows, and not the name of a built-in preset or Custom (the list's placeholder, `presets.CUSTOM`). Save to My Presets leaves the session settings out, as the built-in presets do; a file that holds nothing else is left out of the library
 - In the window the user's presets follow the built-in ones in the list, after a separator (`MainWindow.library_entry()` maps a list index to one). The folder is read again whenever the list opens (`PresetList.about_to_open`), and a preset's file is read again when it is chosen
@@ -244,7 +245,7 @@ Signal flow of a route (in order):
 3. High-Pass Filter (Butterworth, 20-500 Hz)
 4. Low-Pass Filter (Butterworth, 1000-20000 Hz)
 5. Bass Shelf Filter (250 Hz, slider ±128 dB)
-6. Treble Shelf Filter (4000 Hz, slider ±128 dB)
+6. Treble Shelf Filter (4000 Hz, slider ±128 dB; left out, like the low-pass, unless 4 kHz is more than 100 Hz below half the sample rate, so at 8000 Hz)
 7. De-esser (split-band, 5-8 kHz)
 8. Compressor (follower in the dB domain)
 9. Pitch Shift (delay line with Hann-crossfaded voices, ±12 semitones)

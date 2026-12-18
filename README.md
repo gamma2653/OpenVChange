@@ -18,7 +18,7 @@ The signal passes through the effects in this order. Each can be switched off or
 | High-pass filter | Removes rumble | 20 to 500 Hz. At 20 Hz it leaves the sound as it is |
 | Low-pass filter | Removes hiss and harshness | 1 to 20 kHz |
 | Bass | Raises or lowers everything below 250 Hz | -128 to +128 dB |
-| Treble | Raises or lowers everything above 4 kHz | -128 to +128 dB |
+| Treble | Raises or lowers everything above 4 kHz | -128 to +128 dB. At a sample rate of 8 kHz, which headsets use during calls, nothing lies above 4 kHz and it leaves the sound as it is |
 | De-esser | Turns down harsh "s" and "sh" sounds, and nothing else | Threshold -40 to 0 dB, reduction up to 12 dB |
 | Compressor | Evens out loud and quiet passages | Threshold -40 to 0 dB, ratio 1:1 to 20:1, attack 1 to 100 ms, release 10 ms to 1 s, makeup up to 24 dB |
 | Pitch | Raises or lowers the voice | -12 to +12 semitones |
@@ -36,7 +36,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - A preset of yours holds the effects of a route, as a built-in preset does: **Enable Effects**, the buffer size, and the pitch voices are not saved in it, and choosing it leaves them as they are. A preset file copied into the folder that does have them still sets them, as **Load Preset** does
 - Your presets are files in the `Presets` folder beside the settings (see [Where settings are kept](#where-settings-are-kept)), one `.json` file each, named after the preset. A preset file copied there is in the list the next time the list is opened. A file there that cannot be used, or that has the name of another preset there (whatever the case of its letters), is left out, and the status line says which one and why
 - A name can be up to 60 characters long. It cannot contain `< > : " / \ | ? *`, end with a full stop, be a name Windows keeps for a device (such as `CON`, `NUL` or `COM1`), be the name of a built-in preset, or be **Custom**, which the list shows when no preset is in use. These rules hold on macOS and Linux too, so that a preset file made there can be copied to Windows
-- **Save Preset**, then **Save to File**, and **Load Preset** save and load a preset file anywhere else, for example to share it. The file dialogs open in the folder used last, also after a restart. A preset file is plain JSON
+- **Save Preset**, then **Save to File**, and **Load Preset** save and load a preset file anywhere else, for example to share it. The file dialogs open in the folder used last, also after a restart. A preset file is plain JSON, about a kilobyte. A file larger than 64 KB is not a preset: it is refused without being read whole, whether it is loaded or in the `Presets` folder
 - The preset list shows which preset is in use, built-in or your own, and **Custom** once a setting has been changed. **Enable Effects**, the buffer size, and the pitch voices do not count as a change
 
 ### Routing

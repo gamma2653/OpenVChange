@@ -120,12 +120,25 @@ def describe(raw: object) -> str:
     return "a list" if isinstance(raw, list) else "a nested object"
 
 
+# A preset file is about a kilobyte. A file far larger than that is not one, and is not
+# read: not when it is chosen with Load Preset, nor when the library is listed or one of
+# its presets is chosen.
+LARGEST_FILE = 64 * 1024
+
+
 def load(path: str | Path) -> object:
-    """Read a preset file. Raises PresetError if it cannot be read or is not JSON."""
+    """Read a preset file. Raises PresetError if it cannot be read, is too large, or is not JSON.
+
+    At most LARGEST_FILE bytes and one more are read, so a large file picked by mistake (a
+    recording, a video) is refused at once, without holding it in memory or parsing it.
+    """
     try:
-        data = Path(path).read_bytes()
+        with open(path, "rb") as file:
+            data = file.read(LARGEST_FILE + 1)
     except OSError as e:
         raise PresetError(f"the file could not be read ({reason(e)})") from e
+    if len(data) > LARGEST_FILE:
+        raise PresetError("the file is too large to be a preset")
     try:
         text = decode(data)
     except UnicodeDecodeError as e:
@@ -202,9 +215,6 @@ def reason(error: OSError) -> str:
 LIBRARY_FOLDER = "Presets"
 SUFFIX = ".json"
 LONGEST_NAME = 60
-# A preset file is about a kilobyte. A file far larger than that is not one, and is not
-# read every time the list opens.
-LARGEST_FILE = 64 * 1024
 # What Windows does not allow in a file name, and the names it keeps for devices, which it
 # keeps whatever extension follows them. Superscript digits (one, two, three) count as port
 # numbers too, so they are in the list of digits below.
@@ -261,7 +271,8 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
     """The presets in the library folder, in order of name, and a note for each file left out.
 
     A folder that does not exist is an empty library. A file is left out, with a note that
-    names it and says why, if it cannot be read, is not a preset, holds a value of the
+    names it and says why, if it cannot be read, is too large to be a preset (load()
+    reads no further), is not a preset, holds a value of the
     wrong type or nothing this version knows, holds only session settings (master switch,
     buffer size, pitch voices), which never show it as in use, has a name a preset cannot
     have, or has the name of a file listed before it (names that differ only in the case
@@ -291,8 +302,6 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
             if name.casefold() in named:
                 raise PresetError(f'another file has the preset name "{name}"')
             named.add(name.casefold())
-            if path.stat().st_size > LARGEST_FILE:
-                raise PresetError("the file is too large to be a preset")
             values, _ = check(load(path), fields)
             if not values:
                 raise PresetError("the file holds no setting this version knows")

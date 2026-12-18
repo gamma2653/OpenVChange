@@ -446,6 +446,17 @@ def test_a_failed_choice_also_names_other_files_left_out(window, folder):
     assert window.status_label.text() == "Status: Running"
 
 
+def test_a_preset_whose_file_grew_too_large_is_not_applied(window, folder):
+    # The list was read while the file was small; it is read again when chosen.
+    write(folder, "Mine.json", {**MINE, "padding": "x" * presets.LARGEST_FILE})
+
+    choose(window, "Mine")
+
+    assert window.route.gain_slider.value() == 0
+    assert window.status_label.text() == 'Status: Could not apply preset "Mine": the file is too large to be a preset'
+    assert names(window) == [*BUILT_IN, "", "Other"]
+
+
 def test_files_that_cannot_be_used_are_reported_at_startup(qapp, folder):
     write(folder, "Mine.json", MINE)
     write(folder, "broken.json", "{ broken")
