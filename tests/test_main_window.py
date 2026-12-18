@@ -9,6 +9,7 @@ import pyaudio
 import pytest
 from PySide6.QtWidgets import QFileDialog, QTabBar
 
+from openvchange import presets
 from openvchange.__main__ import RECONNECT_ATTEMPTS, RECONNECT_MS, MainWindow
 from openvchange.audio import Levels
 from tests.fakes import DEFAULT_DEVICES, MME, WASAPI, FakePyAudio, device
@@ -494,6 +495,15 @@ def load_text(window, tmp_path, monkeypatch, text: str) -> str:
 def test_loading_a_file_that_is_not_json_reports_failure(window, tmp_path, monkeypatch):
     status = load_text(window, tmp_path, monkeypatch, '{\n  "gain": 3,\n  not json')
     assert status == "Status: Could not load preset: the file is not valid JSON (line 3)"
+
+
+def test_loading_a_file_too_large_to_be_a_preset_applies_nothing(window, tmp_path, monkeypatch):
+    text = json.dumps({"gain": 7, "padding": "x" * presets.LARGEST_FILE})
+
+    status = load_text(window, tmp_path, monkeypatch, text)
+
+    assert status == "Status: Could not load preset: the file is too large to be a preset"
+    assert window.route.gain_slider.value() == 0
 
 
 @pytest.mark.parametrize(
