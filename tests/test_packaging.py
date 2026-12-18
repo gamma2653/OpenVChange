@@ -5,6 +5,7 @@ import re
 import struct
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PySide6.QtGui import QIcon, QImage
 
@@ -63,6 +64,27 @@ def test_application_icon_is_found(qapp):
     assert not icon.pixmap(32, 32).isNull()
 
 
+# How far, in 8-bit levels, a channel of the committed icon may be from Qt's drawing on the
+# machine running the tests. Qt fills gradients and antialiased edges with code chosen for
+# the processor (SSE on x86, NEON on Apple silicon), and the two may round a pixel
+# differently. A changed drawing (a bar moved, added or resized, a colour changed by more
+# than this) is still caught.
+ICON_TOLERANCE = 3
+
+
+def premultiplied_channels(image: QImage) -> np.ndarray:
+    """The channels of every pixel, premultiplied by alpha, as an array of rows.
+
+    Premultiplied, because a pixel that is nearly transparent keeps its colour at full
+    strength in ARGB32, where rounding its coverage by one level can move the colour by
+    many. What is drawn is the colour times its alpha.
+    """
+    image = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    data = np.frombuffer(bytes(image.constBits()), dtype=np.uint8)
+    rows = data.reshape(image.height(), image.bytesPerLine())
+    return rows[:, : image.width() * 4].astype(np.int16)
+
+
 def test_icon_matches_what_the_script_draws(qapp):
     # The icon files are made by scripts/make_icon.py. If the drawing changes, the
     # files have to be made again.
@@ -73,7 +95,15 @@ def test_icon_matches_what_the_script_draws(qapp):
     spec.loader.exec_module(make_icon)
 
     for size, data in ico_entries(resources.ICON_ICO):
-        assert QImage.fromData(data, "PNG") == make_icon.draw(size).convertToFormat(QImage.Format.Format_ARGB32)
+        stored = QImage.fromData(data, "PNG")
+        drawn = make_icon.draw(size)
+        assert (stored.width(), stored.height()) == (drawn.width(), drawn.height()) == (size, size)
+        difference = np.abs(premultiplied_channels(stored) - premultiplied_channels(drawn))
+        assert difference.max() <= ICON_TOLERANCE, (
+            f"the {size} px icon is not what scripts/make_icon.py draws: a channel differs by up to "
+            f"{difference.max()} levels, and {np.count_nonzero(difference > ICON_TOLERANCE)} channels "
+            f"by more than {ICON_TOLERANCE}"
+        )
 
 
 # --- version ---------------------------------------------------------------------

@@ -73,6 +73,21 @@ def test_show_all_devices_lists_every_host_api_and_names_it(window):
     assert len(combo_items(window.route.output.device)) == 3
 
 
+def test_without_wasapi_the_lists_show_every_device(qapp, fake_pyaudio):
+    # macOS has Core Audio alone: nothing is left out, so nothing needs telling apart.
+    fake_pyaudio.host_apis = [{"index": 0, "name": "Core Audio"}]
+    fake_pyaudio.devices = [
+        device("MacBook Pro Microphone", 0, inputs=1, outputs=0),
+        device("MacBook Pro Speakers", 0, inputs=0, outputs=2),
+        device("BlackHole 2ch", 0, inputs=2, outputs=2),
+    ]
+    w = MainWindow()
+
+    assert combo_items(w.route.input.device) == ["MacBook Pro Microphone", "BlackHole 2ch"]
+    assert combo_items(w.route.output.device) == ["MacBook Pro Speakers", "BlackHole 2ch"]
+    w.close()
+
+
 def test_changing_the_filter_keeps_the_selected_device(window):
     window.route.output.device.setCurrentIndex(1)
     assert window.route.output.device.currentText() == "CABLE Input (VB-Audio Virtual Cable)"

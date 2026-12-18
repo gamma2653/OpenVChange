@@ -1,5 +1,8 @@
 """The engine's stream handling: devices, sample rates, the callback, and the level meter."""
 
+import re
+from types import SimpleNamespace
+
 import numpy as np
 import pyaudio
 import pytest
@@ -122,6 +125,29 @@ def test_devices_with_no_rate_in_common_are_refused_with_the_rate_of_each():
 
     assert not p.running
     assert p.pa.streams == []
+
+
+@pytest.mark.parametrize(
+    ("platform", "where"),
+    [
+        ("win32", "the Windows sound settings"),
+        ("darwin", "Audio MIDI Setup"),
+        ("linux", "the sound settings of the system"),
+    ],
+)
+def test_devices_with_no_rate_in_common_are_sent_where_the_system_sets_rates(monkeypatch, platform, where):
+    FakePyAudio.devices = [
+        device("Mic", WASAPI, inputs=1, outputs=0, rates=(88200,)),
+        device("Speakers", WASAPI, inputs=0, outputs=2, rates=(192000,)),
+    ]
+    p = AudioProcessor()
+    p.routes[0].input_device = 0
+    p.routes[0].output_device = 1
+    # Only the engine's own view of the system changes.
+    monkeypatch.setattr(audio, "sys", SimpleNamespace(platform=platform))
+
+    with pytest.raises(AudioStartError, match=re.escape(f"Set them to the same rate in {where}.")):
+        p.start()
 
 
 def test_a_device_that_cannot_be_opened_at_all_is_named_rather_than_blamed_on_the_rate():
@@ -604,6 +630,24 @@ def test_devices_are_listed_with_their_host_api():
     assert [d.index for d in everything] == [0, 1, 2, 3, 4]
     assert [d.is_input for d in everything] == [True, False, True, False, False]
     assert everything[0].identity == "MME: Microphone (MME)"
+
+
+def test_where_there_is_no_wasapi_every_device_is_listed():
+    # Linux has ALSA and perhaps JACK, macOS Core Audio alone: there is nothing to leave out.
+    FakePyAudio.host_apis = [{"index": 0, "name": "ALSA"}, {"index": 1, "name": "JACK Audio Connection Kit"}]
+    FakePyAudio.devices = [
+        device("HDA Intel PCH: ALC892 Analog (hw:0,0)", 0, inputs=2, outputs=2),
+        device("system", 1, inputs=2, outputs=2),
+    ]
+    p = AudioProcessor()
+
+    listed = p.list_devices()
+
+    assert [d.identity for d in listed] == [
+        "ALSA: HDA Intel PCH: ALC892 Analog (hw:0,0)",
+        "JACK Audio Connection Kit: system",
+    ]
+    assert listed == p.list_devices(all_host_apis=True)
 
 
 def test_refresh_restarts_portaudio_to_scan_again():

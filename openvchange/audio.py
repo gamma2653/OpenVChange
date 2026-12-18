@@ -2,6 +2,7 @@
 
 import logging
 import math
+import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -25,6 +26,15 @@ class AudioStartError(Exception):
 
 class DeviceScanError(Exception):
     """PortAudio could not be started again to look for devices. The message is meant for the user."""
+
+
+def sound_settings() -> str:
+    """Where the user sets the sample rate of a device on this system, to end a sentence with."""
+    if sys.platform == "win32":
+        return "the Windows sound settings"
+    if sys.platform == "darwin":
+        return "Audio MIDI Setup"
+    return "the sound settings of the system"
 
 
 @dataclass(frozen=True)
@@ -427,7 +437,7 @@ class AudioProcessor(QObject):
         rates = ", ".join(f"{self.pa.get_device_info_by_index(d)['name']}: {rate} Hz" for d, rate in own.items())
         raise AudioStartError(
             f"The devices in use have no sample rate in common ({rates}). "
-            "Set them to the same rate in the Windows sound settings."
+            f"Set them to the same rate in {sound_settings()}."
         )
 
     # --- processing ----------------------------------------------------------------

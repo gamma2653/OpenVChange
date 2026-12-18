@@ -19,6 +19,11 @@ def keys(text: str) -> QKeySequence:
     return QKeySequence.fromString(text, QKeySequence.SequenceFormat.PortableText)
 
 
+def as_shown(text: str) -> str:
+    """A shortcut as messages write it: Qt's native text. On Windows and Linux that is `text`; macOS writes symbols."""
+    return keys(text).toString(QKeySequence.SequenceFormat.NativeText)
+
+
 def answer(monkeypatch, text, ok=True):
     asked = []
 
@@ -131,7 +136,7 @@ def test_an_ampersand_in_a_name_is_shown_and_not_taken_for_a_shortcut(qapp):
     w.route.hotkey_edit.setKeySequence(keys("Ctrl+Alt+1"))
     w.route.hotkey_edit.editingFinished.emit()
 
-    assert w.status_label.text() == 'Status: Ctrl+Alt+1 cannot be used: route "Rock & Roll" already uses it'
+    assert w.status_label.text() == f'Status: {as_shown("Ctrl+Alt+1")} cannot be used: route "Rock & Roll" already uses it'
     w.close()
 
 
@@ -144,7 +149,7 @@ def test_a_name_that_looks_like_markup_is_shown_as_typed(qapp):
     w.route.hotkey_edit.setKeySequence(keys("Ctrl+Alt+1"))
     w.route.hotkey_edit.editingFinished.emit()
 
-    assert w.status_label.text() == 'Status: Ctrl+Alt+1 cannot be used: route "A<b>B</b>" already uses it'
+    assert w.status_label.text() == f'Status: {as_shown("Ctrl+Alt+1")} cannot be used: route "A<b>B</b>" already uses it'
     assert w.status_label.textFormat() == Qt.TextFormat.PlainText
     w.close()
 
@@ -244,7 +249,7 @@ def test_a_shortcut_another_route_uses_is_refused_by_its_name(qapp):
     w.route.hotkey_edit.setKeySequence(keys("Ctrl+Alt+1"))
     w.route.hotkey_edit.editingFinished.emit()
 
-    assert w.status_label.text() == 'Status: Ctrl+Alt+1 cannot be used: route "Discord" already uses it'
+    assert w.status_label.text() == f'Status: {as_shown("Ctrl+Alt+1")} cannot be used: route "Discord" already uses it'
     w.close()
 
 

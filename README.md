@@ -35,7 +35,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - **...** next to the list renames or removes the preset of yours that is shown. Removing it deletes its file; the routes keep their settings
 - A preset of yours holds the effects of a route, as a built-in preset does: **Enable Effects**, the buffer size, and the pitch voices are not saved in it, and choosing it leaves them as they are. A preset file copied into the folder that does have them still sets them, as **Load Preset** does
 - Your presets are files in the `Presets` folder beside the settings (see [Where settings are kept](#where-settings-are-kept)), one `.json` file each, named after the preset. A preset file copied there is in the list the next time the list is opened. A file there that cannot be used, or that has the name of another preset there (whatever the case of its letters), is left out, and the status line says which one and why
-- A name can be up to 60 characters long. It cannot contain `< > : " / \ | ? *`, end with a full stop, be a name Windows keeps for a device (such as `CON`, `NUL` or `COM1`), be the name of a built-in preset, or be **Custom**, which the list shows when no preset is in use
+- A name can be up to 60 characters long. It cannot contain `< > : " / \ | ? *`, end with a full stop, be a name Windows keeps for a device (such as `CON`, `NUL` or `COM1`), be the name of a built-in preset, or be **Custom**, which the list shows when no preset is in use. These rules hold on macOS and Linux too, so that a preset file made there can be copied to Windows
 - **Save Preset**, then **Save to File**, and **Load Preset** save and load a preset file anywhere else, for example to share it. The file dialogs open in the folder used last, also after a restart. A preset file is plain JSON
 - The preset list shows which preset is in use, built-in or your own, and **Custom** once a setting has been changed. **Enable Effects**, the buffer size, and the pitch voices do not count as a change
 
@@ -71,7 +71,7 @@ A **scene** is a whole setup kept under a name: every route, with its name, its 
 ### Devices
 
 - Any input and output device on the system can be used
-- Only WASAPI devices are listed by default, since that is the low-latency interface on Windows. **Show all devices** lists the others too
+- Only WASAPI devices are listed by default, since that is the low-latency interface on Windows. **Show all devices** lists the others too. Where there is no WASAPI (macOS, Linux), every device is listed
 - Virtual cables are marked in the device lists with a small plug icon. Hovering over one says which cable it is and what that end of it is for, and the log names the cables among the devices found. See [Virtual cables](#virtual-cables) for the cables that are recognised
 - **Refresh** finds devices that were plugged in after the app was started. If a device a route used is gone, the status line says so and names the device selected in its place. Once the device is back, it is selected again, unless you picked another device in the meantime or started audio on the one in its place
 - If the audio system cannot be asked for devices (for example while Windows restarts its audio service), the lists are left empty and the status line says why. **Start** gives the same reason. The next **Refresh**, device change, or reconnect attempt tries again, and selects the devices that were chosen once they are listed. This holds when the app opens too: the window still opens, and the devices used last time are selected once the audio system answers
@@ -148,7 +148,8 @@ OpenVChange is mostly tested on Windows; these steps have not been checked on a 
 ## Requirements
 
 - Python 3.10 to 3.14 (the locked PySide6 supports no later version)
-- Windows (WASAPI support); macOS/Linux may work but are untested
+- Windows, where the app is used and the ready-made builds are made. The keyboard shortcut that works from other applications, and finding devices plugged in without **Refresh**, are Windows only
+- macOS and Linux: the tests and the start-up check pass there on every pull request (see [Development](#development)), but the app has not yet been used on them with real audio devices. There are no ready-made builds for them; run it from source
 
 ## Installation
 
@@ -160,6 +161,15 @@ cd openvchange
 # Install with Poetry
 poetry install
 ```
+
+On macOS and Linux, PyAudio is built from source while it is installed, against PortAudio, which has to be there first:
+
+```bash
+brew install portaudio                 # macOS, with Homebrew
+sudo apt-get install portaudio19-dev   # Debian and Ubuntu
+```
+
+If the build on a Mac cannot find `portaudio.h`, say where Homebrew put it: `CFLAGS="-I$(brew --prefix portaudio)/include" LDFLAGS="-L$(brew --prefix portaudio)/lib" poetry install`.
 
 ## Usage
 
@@ -192,7 +202,7 @@ A single route runs both of its devices as one stream. More routes run each devi
 
 ### Where settings are kept
 
-In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`. Deleting the file returns the app to its defaults. If the file cannot be used (for example after a mistake while editing it by hand), the status line says what is wrong and in which route (such as `the "shortcut" of route 2 is not text`), and the app starts with its defaults and renames the file `settings.json.bad` (replacing an earlier one), so it is not lost when the window closes. To use it again, close the app first, then mend it and rename it back: closing the window saves the settings in use as `settings.json`. If the file cannot be read (another program holds it) or cannot be renamed, the app leaves it as it is and does not save its settings when the window closes, so the file is not written over.
+In `settings.json`, in the `OpenVChange` folder under your application data folder. On Windows that is `%APPDATA%\OpenVChange`, on macOS `~/Library/Application Support/OpenVChange`, and on Linux `$XDG_CONFIG_HOME/OpenVChange`, which is `~/.config/OpenVChange` unless that variable is set. Deleting the file returns the app to its defaults. If the file cannot be used (for example after a mistake while editing it by hand), the status line says what is wrong and in which route (such as `the "shortcut" of route 2 is not text`), and the app starts with its defaults and renames the file `settings.json.bad` (replacing an earlier one), so it is not lost when the window closes. To use it again, close the app first, then mend it and rename it back: closing the window saves the settings in use as `settings.json`. If the file cannot be read (another program holds it) or cannot be renamed, the app leaves it as it is and does not save its settings when the window closes, so the file is not written over.
 
 The settings are saved when the window closes, and also when Windows signs out or shuts down while the app is open.
 
@@ -223,7 +233,7 @@ Run from source with `poetry run openvchange`, the app writes the same log, and 
 
 ### One copy at a time
 
-OpenVChange runs once per user. Started again while it runs, it says that it is already running, with the number of its process, and the second copy closes without touching your settings, presets or devices (it only notes in the log that it did not start): two copies would each save their settings when closed, and the one closed last would undo what was changed in the other. If the window cannot be found, look for it on the taskbar, or end OpenVChange in Task Manager. Started from a console, the second copy also prints the message there; without a display (Qt's `offscreen` or `minimal` platform) it only prints it, since a message box there could never be closed.
+OpenVChange runs once per user. Started again while it runs, it says that it is already running, with the number of its process, and the second copy closes without touching your settings, presets or devices (it only notes in the log that it did not start): two copies would each save their settings when closed, and the one closed last would undo what was changed in the other. If the window cannot be found, look for it on the taskbar (in the Dock on macOS), or end OpenVChange in Task Manager (Activity Monitor on macOS, the system monitor on Linux). Started from a console, the second copy also prints the message there; without a display (Qt's `offscreen` or `minimal` platform) it only prints it, since a message box there could never be closed.
 
 While it runs, it holds `openvchange.lock` beside `settings.json`, and removes it when it closes. One left behind by a crash or a power cut is not in the way: the next start finds that no running copy holds it, and takes it over, also when the process number it names now belongs to another program. If the settings folder cannot be written, the app starts anyway, without this guard.
 
@@ -265,7 +275,7 @@ The tests run without a display and never open a real audio device, so they are 
 
 `--smoke` starts the app as a user would, but without a display (Qt's offscreen platform, unless `QT_QPA_PLATFORM` names another) and without waiting for input. It works in a temporary folder of its own, so your settings, presets and log are neither read nor changed, and it can run while the app is open. It checks that a second copy would be refused, builds and shows the window, lets it run for half a second, closes it, and builds it again from the settings it saved. It opens no audio stream. It exits with 0 when all went well; otherwise it prints what failed and exits with 1.
 
-Lint, the tests and the smoke check run in CI on every pull request, on Python 3.10 (the oldest the project supports) and 3.12 (the one releases are built with). The tests of the release scripts run there too.
+Lint, the tests and the smoke check run in CI on every pull request, on Windows, macOS and Linux, each on Python 3.10 (the oldest the project supports) and 3.12 (the one releases are built with). On macOS and Linux, CI first installs PortAudio to build PyAudio, and on Linux the libraries Qt loads even without a display. A few tests check what exists only on Windows (the messages Windows sends for a shortcut or a device change, the version details of the exe, and how `scripts/check_exe.py` starts the exe, gives it folders of its own and ends it) and are skipped elsewhere. Passing on macOS and Linux means the code runs and the window opens there without a display; it does not mean audio has been tried on them. The tests of the release scripts run too, on Ubuntu and Windows.
 
 Before you open a pull request or report a bug, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

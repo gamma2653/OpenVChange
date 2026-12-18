@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QEvent, Qt
@@ -29,9 +30,17 @@ from tests.fakes import FakeHotkeyBackend
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
+# Read before conftest.py puts the fake in its place for each test.
+REAL_DEFAULT_BACKEND = hotkey.default_backend
+
 
 def keys(text: str) -> QKeySequence:
     return QKeySequence.fromString(text, QKeySequence.SequenceFormat.PortableText)
+
+
+def as_shown(text: str) -> str:
+    """A shortcut as messages write it: Qt's native text. On Windows and Linux that is `text`; macOS writes symbols."""
+    return keys(text).toString(QKeySequence.SequenceFormat.NativeText)
 
 
 # --- translating a shortcut ------------------------------------------------------
@@ -166,7 +175,7 @@ def test_when_the_old_shortcut_cannot_be_taken_back_the_error_says_none_is_in_us
         shortcut.set_sequence(keys("Alt+F3"))
 
     assert str(refused.value) == (
-        "another application already uses it, and Ctrl+Shift+F9, which it was to replace, "
+        f"another application already uses it, and {as_shown('Ctrl+Shift+F9')}, which it was to replace, "
         "could not be registered again (another application already uses it), so no shortcut is in use now"
     )
     assert shortcut.sequence.isEmpty()
@@ -188,6 +197,17 @@ def test_close_gives_the_shortcut_back_and_may_be_repeated(shortcut):
     shortcut.close()
     shortcut.close()
     assert shortcut.backend.registered == {}
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_only_windows_has_a_backend_for_shortcuts(monkeypatch, platform):
+    monkeypatch.setattr(hotkey, "sys", SimpleNamespace(platform=platform))
+    assert REAL_DEFAULT_BACKEND() is None
+
+
+@windows_only
+def test_windows_has_its_own_backend():
+    assert isinstance(REAL_DEFAULT_BACKEND(), hotkey.WindowsBackend)
 
 
 def test_where_shortcuts_are_not_supported_setting_one_says_so(qapp, monkeypatch):
@@ -313,14 +333,14 @@ def test_ctrl_shift_and_a_digit_are_recorded_as_that_digit(window, windows_keys)
     assert window.route.hotkey_edit.keySequence() == keys("Ctrl+Shift+1")
     assert window.route.hotkey.sequence == keys("Ctrl+Shift+1")
     assert window.route.hotkey.backend.registered == {HOTKEY_ID: (MOD_CONTROL | MOD_SHIFT, 0x31)}
-    assert window.status_label.text() == "Status: Ctrl+Shift+1 now switches the effects"
+    assert window.status_label.text() == f"Status: {as_shown('Ctrl+Shift+1')} now switches the effects"
 
 
 def test_shift_and_a_digit_alone_are_refused_by_the_digit_they_are(window, windows_keys):
     press(window.route.hotkey_edit, Qt.Key.Key_Exclam, SHIFT, 0x31, "!")
 
     assert window.status_label.text() == (
-        "Status: Shift+1 cannot be used: it needs Ctrl, Alt, or the Windows key, "
+        f"Status: {as_shown('Shift+1')} cannot be used: it needs Ctrl, Alt, or the Windows key, "
         "or it would get in the way of typing"
     )
     assert window.route.hotkey.sequence.isEmpty()
@@ -366,7 +386,7 @@ def test_entering_a_shortcut_registers_it(window):
     enter(window, "Ctrl+Shift+F9")
 
     assert window.route.hotkey.sequence == keys("Ctrl+Shift+F9")
-    assert window.status_label.text() == "Status: Ctrl+Shift+F9 now switches the effects"
+    assert window.status_label.text() == f"Status: {as_shown('Ctrl+Shift+F9')} now switches the effects"
 
 
 def test_pressing_the_shortcut_switches_the_effects(window):
@@ -397,7 +417,7 @@ def test_a_shortcut_that_cannot_be_used_is_explained_and_the_field_goes_back(win
     enter(window, "Shift+E")
 
     assert window.status_label.text() == (
-        "Status: Shift+E cannot be used: it needs Ctrl, Alt, or the Windows key, "
+        f"Status: {as_shown('Shift+E')} cannot be used: it needs Ctrl, Alt, or the Windows key, "
         "or it would get in the way of typing"
     )
     assert window.route.hotkey_edit.keySequence() == keys("Ctrl+Shift+F9")
@@ -407,7 +427,9 @@ def test_a_shortcut_that_cannot_be_used_is_explained_and_the_field_goes_back(win
 def test_a_shortcut_in_use_elsewhere_is_explained(window):
     FakeHotkeyBackend.taken = {(MOD_CONTROL | MOD_ALT, 0x45)}
     enter(window, "Ctrl+Alt+E")
-    assert window.status_label.text() == "Status: Ctrl+Alt+E cannot be used: another application already uses it"
+    assert window.status_label.text() == (
+        f"Status: {as_shown('Ctrl+Alt+E')} cannot be used: another application already uses it"
+    )
     assert window.route.hotkey_edit.keySequence().isEmpty()
 
 
@@ -418,7 +440,8 @@ def test_a_shortcut_lost_while_changing_it_is_shown_as_gone(window):
     enter(window, "Ctrl+Alt+E")
 
     assert window.status_label.text() == (
-        "Status: Ctrl+Alt+E cannot be used: another application already uses it, and Ctrl+Shift+F9, "
+        f"Status: {as_shown('Ctrl+Alt+E')} cannot be used: another application already uses it, "
+        f"and {as_shown('Ctrl+Shift+F9')}, "
         "which it was to replace, could not be registered again (another application already uses it), "
         "so no shortcut is in use now"
     )

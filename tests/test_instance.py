@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QLockFile
@@ -58,6 +59,15 @@ def test_a_second_copy_is_refused_and_told_which_process_runs(lock_path, held):
     assert "already running" in str(refused.value)
     assert f"process {os.getpid()}" in str(refused.value)
     assert lock_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("platform", "where"), [("win32", "on the taskbar"), ("darwin", "in the Dock"), ("linux", "on the taskbar")]
+)
+def test_a_second_copy_is_told_where_to_look_on_its_system(monkeypatch, platform, where):
+    monkeypatch.setattr(instance, "sys", SimpleNamespace(platform=platform))
+
+    assert f"look for it {where}. " in str(instance.AlreadyRunning(1234))
 
 
 def test_releasing_lets_the_next_copy_start(lock_path, held):
