@@ -230,7 +230,7 @@ Signal flow of a route (in order):
 3. High-Pass Filter (Butterworth, 20-500 Hz)
 4. Low-Pass Filter (Butterworth, 1000-20000 Hz)
 5. Bass Shelf Filter (250 Hz, slider ±128 dB)
-6. Treble Shelf Filter (4000 Hz, slider ±128 dB; left out where 4 kHz is not below half the sample rate, as at 8000 Hz, like the low-pass)
+6. Treble Shelf Filter (4000 Hz, slider ±128 dB; left out, like the low-pass, unless 4 kHz is more than 100 Hz below half the sample rate, so at 8000 Hz)
 7. De-esser (split-band, 5-8 kHz)
 8. Compressor (follower in the dB domain)
 9. Pitch Shift (delay line with Hann-crossfaded voices, ±12 semitones)
