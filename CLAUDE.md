@@ -145,7 +145,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - No Qt, no PyAudio
 
 **`openvchange/overview.py`** - The routes overview
-- `RoutesOverview`: a non-modal window with a tree, an input per top-level row (`setFirstColumnSpanned`) and its routes under it, with output and state. It only draws what the window gives it (`show_routes()`: `Group`, `RouteRow`, `End`), and marks cables with `route_panel.cable_icon()` and `cables.tooltip()`, as the device lists do. Activating a route row emits `route_chosen` with its position; the window shows that tab
+- `RoutesOverview`: a non-modal window with a tree, an input per top-level row (`setFirstColumnSpanned`) and its routes under it, with output and state. It only draws what the window gives it (`show_routes()`: `Group`, `RouteRow`, `End`), and marks cables with `route_panel.cable_icon()` and `cables.tooltip()`, as the device lists do. Activating a route row emits `route_chosen` with its position; the window shows that tab. The window draws it again on every change (every `RECONNECT_MS` while a route waits), so `show_routes()` chooses the same route row, by position, or the same input row again
 
 **`openvchange/dsp.py`** - Signal processing
 - `EffectsChain`: every effect, working on float32 NumPy arrays

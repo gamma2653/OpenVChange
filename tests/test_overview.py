@@ -4,6 +4,7 @@ import pytest
 
 from openvchange import cables
 from openvchange.__main__ import RECONNECT_ATTEMPTS, MainWindow
+from openvchange.overview import ROUTE_INDEX_ROLE
 from tests.fakes import DEFAULT_DEVICES, MME, WASAPI, FakePyAudio, device
 
 CABLE = "CABLE Input (VB-Audio Virtual Cable)"
@@ -154,6 +155,23 @@ def test_the_overview_says_which_route_runs_and_which_waits_for_a_device(window)
 
     window.on_stop()
     assert states(window) == ["stopped", "stopped"]
+
+
+def test_the_row_chosen_in_the_overview_stays_chosen_as_it_keeps_up(window):
+    window.add_route()
+    window.show_overview()
+    tree = window.overview.tree
+    tree.setCurrentItem(tree.topLevelItem(0).child(1))
+
+    window.routes[1].volume_slider.setValue(40)  # the overview is drawn again
+
+    assert tree.currentItem().data(0, ROUTE_INDEX_ROLE) == 1
+    assert tree.currentItem().text(2) == "stopped, volume 40 %"
+
+    tree.setCurrentItem(tree.topLevelItem(0))
+    window.rename_route(1, "Discord")
+
+    assert tree.currentItem() is tree.topLevelItem(0)
 
 
 def test_double_clicking_a_route_shows_its_tab(window):

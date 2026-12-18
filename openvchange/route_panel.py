@@ -446,6 +446,8 @@ class RoutePanel(QWidget):
             "How loud this route plays, after its effects. The other routes play on as they are. "
             "Not part of a preset."
         )
+        # Its label is beside it, not a form row's, so it names nothing for a screen reader.
+        self.volume_slider.setAccessibleName("Volume")
         self.volume_slider.valueChanged.connect(self.on_volume_changed)
         self.volume_label = QLabel(f"{FULL_VOLUME} %")
         self.volume_label.setMinimumWidth(50)

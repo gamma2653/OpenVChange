@@ -433,6 +433,8 @@ def test_the_volume_slider_sets_the_volume_of_its_route_alone(window):
     assert [route.volume for route in window.audio_processor.routes] == [1.0, 0.4]
     assert window.routes[1].volume_label.text() == "40 %"
     assert window.routes[0].volume_label.text() == "100 %"
+    # Its label is not a form row's, so the slider is named for a screen reader itself.
+    assert window.routes[1].volume_slider.accessibleName() == "Volume"
 
 
 def test_volume_is_no_preset_setting_and_a_new_route_starts_at_full_volume(window):

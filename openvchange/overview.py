@@ -99,7 +99,16 @@ class RoutesOverview(QDialog):
         layout.addWidget(buttons)
 
     def show_routes(self, groups: list[Group], note: str) -> None:
-        """Show these routes, and the note below them ("" for none)."""
+        """Show these routes, and the note below them ("" for none).
+
+        The window calls this on every change while the overview is open (every 2 seconds
+        while a route waits for a device), so the row chosen before is chosen again: the same
+        route by its position, or the same input row.
+        """
+        current = self.tree.currentItem()
+        chosen = None if current is None else current.data(0, ROUTE_INDEX_ROLE)
+        chosen_input = self.tree.indexOfTopLevelItem(current) if current is not None and chosen is None else -1
+        again = None
         self.tree.clear()
         for group in groups:
             top = QTreeWidgetItem([end_text(group.input, "input")])
@@ -114,7 +123,13 @@ class RoutesOverview(QDialog):
                 item.setToolTip(2, states)
                 top.addChild(item)
                 self.mark(item, 1, row.output, lists_inputs=False)
+                if row.index == chosen:
+                    again = item
         self.tree.expandAll()
+        if again is None and 0 <= chosen_input < self.tree.topLevelItemCount():
+            again = self.tree.topLevelItem(chosen_input)
+        if again is not None:
+            self.tree.setCurrentItem(again)
         for column in (0, 1):
             self.tree.resizeColumnToContents(column)
         self.note.setText(note)
