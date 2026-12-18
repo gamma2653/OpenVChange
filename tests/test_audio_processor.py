@@ -412,7 +412,7 @@ def test_meters_start_afresh_with_each_stream(qapp):
 def failing_processor(qapp) -> tuple[AudioProcessor, list[str]]:
     p = started_processor()
     errors = []
-    p.error_occurred.connect(errors.append)
+    p.route_failed.connect(lambda route, message: errors.append(message))
 
     def broken(data):
         raise RuntimeError("filter blew up")
@@ -463,8 +463,8 @@ DEVICES = "Microphone (USB Audio) and Speakers (Realtek)"
 def watched_processor(qapp) -> tuple[AudioProcessor, list[str], list[str]]:
     p = started_processor()
     lost, errors = [], []
-    p.stream_lost.connect(lost.append)
-    p.error_occurred.connect(errors.append)
+    p.stream_lost.connect(lambda devices, routes: lost.append(devices))
+    p.route_failed.connect(lambda route, message: errors.append(message))
     return p, lost, errors
 
 
@@ -525,7 +525,7 @@ def test_streams_are_not_checked_while_stopped(qapp):
 
 def test_a_stream_is_not_reported_lost_after_a_processing_failure(qapp):
     p, lost, errors = watched_processor(qapp)
-    p.fail(RuntimeError("filter blew up"))
+    p.fail(p.routes, RuntimeError("filter blew up"))
     p.pa.streams[0].started = False
 
     p.check_streams()
@@ -576,7 +576,7 @@ def test_dropouts_are_not_counted_while_stopped_or_after_a_failure(qapp):
     assert p.dropouts(p.routes[0]) == 0
 
     p.running = True
-    p.fail(RuntimeError("filter blew up"))
+    p.fail(p.routes, RuntimeError("filter blew up"))
     p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
     assert p.dropouts(p.routes[0]) == 0
 

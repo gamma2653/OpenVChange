@@ -21,6 +21,8 @@ DAMAGED_SUFFIX = ".bad"
 # thousands of tabs. Scenes hold no more either, and Add Route stops here, so whatever the
 # window saves loads again.
 MOST_ROUTES = 64
+# A route's volume, in percent: from silent to as its effects leave it. Scenes use it too.
+FULL_VOLUME = 100
 
 
 class SettingsError(Exception):
@@ -117,6 +119,7 @@ def routes(data: dict) -> list[dict]:
     settings are not checked here.
     "muted" is true or false; a route without it, as in files from before routes could be
     muted, is not muted.
+    "volume" is a whole number from 0 to FULL_VOLUME; a route without it plays at full volume.
     The name is text, empty for a route known by its number; files without one give "".
     The shortcut is text (Qt's portable form), or absent or null for none. A device that
     is not text is left to the window, which counts it as not found.
@@ -141,6 +144,7 @@ def routes(data: dict) -> list[dict]:
                 "output_channel": None,
                 "shortcut": data.get("effects_shortcut"),
                 "muted": False,
+                "volume": FULL_VOLUME,
                 "preset": data.get("preset", {}),
             }
         ]
@@ -168,6 +172,10 @@ def routes(data: dict) -> list[dict]:
                 raise DamagedSettings(f'the file is damaged: the "{key}" of route {number} is not text')
         if not isinstance(route.get("muted", False), bool):
             raise DamagedSettings(f'the file is damaged: the "muted" of route {number} is not true or false')
+        if not is_volume(route.get("volume", FULL_VOLUME)):
+            raise DamagedSettings(
+                f'the file is damaged: the "volume" of route {number} is not a whole number from 0 to {FULL_VOLUME}'
+            )
         if not isinstance(route.get("preset", {}), dict):
             raise DamagedSettings(f'the file is damaged: the "preset" of route {number} is not a JSON object')
     return [
@@ -179,6 +187,7 @@ def routes(data: dict) -> list[dict]:
             "output_channel": route.get("output_channel"),
             "shortcut": route.get("shortcut"),
             "muted": route.get("muted", False),
+            "volume": route.get("volume", FULL_VOLUME),
             "preset": route.get("preset", {}),
         }
         for route in saved
@@ -193,3 +202,8 @@ def is_text(value: object) -> bool:
 def is_count(value: object) -> bool:
     """Whether a value is a whole number from zero up. True and false are not numbers here."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def is_volume(value: object) -> bool:
+    """Whether a value is a route's volume: a whole number from 0 to FULL_VOLUME."""
+    return is_count(value) and value <= FULL_VOLUME

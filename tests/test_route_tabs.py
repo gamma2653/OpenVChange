@@ -437,7 +437,7 @@ def test_audio_of_two_routes_reaches_an_output_through_the_window(window):
     assert all(panel.input_meter.level_db == pytest.approx(-12.04, abs=0.05) for panel in window.routes)
 
 
-def test_a_failure_while_several_streams_run_stops_them_all(window):
+def test_a_failure_of_every_route_stops_all_the_streams(window):
     window.add_route_button.click()
     window.on_start()
     engine = window.audio_processor
@@ -446,7 +446,9 @@ def test_a_failure_while_several_streams_run_stops_them_all(window):
     def broken(data):
         raise RuntimeError("filter blew up")
 
-    engine.routes[0].effects.process = broken
+    # One route that fails stops alone (test_route_controls.py); with none left running, everything stops.
+    for route in engine.routes:
+        route.effects.process = broken
     next(s for s in streams if s.kwargs["input"]).feed(b"\x01\x02" * 1024)
 
     assert window.status_label.text() == "Status: Stopped after an audio error: filter blew up"

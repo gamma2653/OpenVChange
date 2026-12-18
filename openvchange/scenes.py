@@ -1,7 +1,8 @@
 """Scene files: a whole setup of routes, kept under a name and loaded only when asked for.
 
 A scene holds every route of the window: its name, the devices it uses with their
-channels, whether it is muted, and its effect and voice settings in the form of a preset.
+channels, whether it is muted, its volume, and its effect and voice settings in the form
+of a preset.
 Devices are kept by identity (host API and name, `Device.identity`), which survives a
 refresh, never by index. The device filter (Show all devices) is kept with them, since the
 devices were chosen under it. The buffer size is left out: it suits the computer, not the
@@ -30,7 +31,7 @@ from openvchange.presets import (
     reason,
     write_through,
 )
-from openvchange.settings import MOST_ROUTES, is_count, is_text
+from openvchange.settings import FULL_VOLUME, MOST_ROUTES, is_count, is_text, is_volume
 
 SCENES_FOLDER = "Scenes"
 SUFFIX = ".json"
@@ -58,6 +59,7 @@ class SceneRoute:
     output_channel: int | None = None
     muted: bool = False
     preset: dict = field(default_factory=dict)
+    volume: int = FULL_VOLUME  # percent; last, so that routes made by position keep their meaning
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,7 @@ def to_data(scene: Scene) -> dict:
                 "output_device": route.output_device,
                 "output_channel": route.output_channel,
                 "muted": route.muted,
+                "volume": route.volume,
                 "preset": {key: value for key, value in route.preset.items() if key not in LEFT_OUT},
             }
             for route in scene.routes
@@ -146,6 +149,8 @@ def from_data(data: object, fields: Mapping[str, Field]) -> tuple[Scene, list[st
                 raise SceneError(f'the "{side}_channel" of route {number} is not a channel number')
         if not isinstance(route.get("muted", False), bool):
             raise SceneError(f'the "muted" of route {number} is not true or false')
+        if not is_volume(route.get("volume", FULL_VOLUME)):
+            raise SceneError(f'the "volume" of route {number} is not a whole number from 0 to {FULL_VOLUME}')
         preset = route.get("preset", {})
         if not isinstance(preset, dict):
             raise SceneError(f'the "preset" of route {number} is not a JSON object')
@@ -163,6 +168,7 @@ def from_data(data: object, fields: Mapping[str, Field]) -> tuple[Scene, list[st
                 output_channel=route.get("output_channel"),
                 muted=route.get("muted", False),
                 preset=values,
+                volume=route.get("volume", FULL_VOLUME),
             )
         )
     return Scene(tuple(routes), show_all), notes

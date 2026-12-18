@@ -133,18 +133,101 @@ def test_stop_closes_every_stream():
     assert all(r.link is None for r in p.routes)
 
 
-def test_an_output_that_goes_away_is_named_and_silences_every_route(qapp):
+def watch_losses(p: AudioProcessor) -> list[tuple[str, list[int]]]:
+    lost = []
+    p.stream_lost.connect(lambda devices, routes: lost.append((devices, routes)))
+    return lost
+
+
+def test_an_output_that_goes_away_stops_only_the_routes_that_end_there(qapp):
     p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
     p.start()
-    lost = []
-    p.stream_lost.connect(lost.append)
-    playing(p, CABLE).started = False  # its device was unplugged
+    cable = playing(p, CABLE)
+    lost = watch_losses(p)
+    cable.started = False  # its device was unplugged
+
+    p.check_streams()
+    p.check_streams()
+
+    assert lost == [("Cable", [1])]
+    assert cable.closed and cable not in p.streams
+    assert [route.down for route in p.routes] == [False, True]
+    assert p.running and not p.failed
+    played = pump(p, {MIC_A: tone(440.0)})
+    assert set(played) == {SPEAKERS}
+    assert rms(played[SPEAKERS][-8192:]) > 0.05
+
+
+def test_an_input_that_goes_away_stops_only_the_routes_that_start_there(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_B, SPEAKERS))
+    p.start()
+    lost = watch_losses(p)
+    capturing(p, MIC_B).started = False
 
     p.check_streams()
 
-    assert lost == ["Cable"]
-    pump(p, {MIC_A: tone(440.0)}, blocks=2)
-    assert not np.frombuffer(playing(p, SPEAKERS).pull(BLOCK), dtype=np.int16).any()
+    assert lost == [("Mic B", [1])]
+    played = pump(p, {MIC_A: tone(300.0)})[SPEAKERS]
+    assert dominant_frequency(played[-8192:]) == pytest.approx(300.0, abs=1.0)
+    # The link of the route that is down is not read, so it counts no gaps.
+    assert [p.dropouts(route) for route in p.routes] == [0, 0]
+
+
+def test_a_route_that_is_down_counts_no_dropouts(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    p.start()
+    playing(p, CABLE).started = False
+    p.check_streams()
+
+    capturing(p, MIC_A).feed(bytes(2 * BLOCK), status=pyaudio.paInputOverflow)
+
+    assert [p.dropouts(route) for route in p.routes] == [1, 0]
+
+
+def test_a_device_every_route_uses_leaves_no_route_running(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    p.start()
+    lost = watch_losses(p)
+    capturing(p, MIC_A).started = False
+
+    p.check_streams()
+
+    assert lost == [("Mic A", [0, 1])]
+    assert p.failed
+    assert not playing(p, SPEAKERS).pull(BLOCK).strip(b"\x00")
+
+
+def test_a_route_whose_device_is_back_is_resumed_while_the_others_play_on(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    p.start()
+    microphone, speakers = capturing(p, MIC_A), playing(p, SPEAKERS)
+    playing(p, CABLE).started = False
+    p.check_streams()
+
+    assert p.resume([p.routes[1]]) == ([p.routes[1]], [])
+
+    assert capturing(p, MIC_A) is microphone and playing(p, SPEAKERS) is speakers
+    cable = playing(p, CABLE)
+    assert cable.started
+    assert cable.kwargs["rate"] == 48000 and cable.kwargs["frames_per_buffer"] == BLOCK
+    assert not p.routes[1].down
+    played = pump(p, {MIC_A: tone(300.0)})
+    assert rms(played[CABLE][-8192:]) > 0.05
+    assert rms(played[SPEAKERS][-8192:]) > 0.05
+
+
+def test_a_route_whose_device_is_still_away_stays_down_and_the_device_is_named(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    p.start()
+    playing(p, CABLE).started = False
+    p.check_streams()
+    p.pa.get_device_info_by_index(CABLE)["unavailable"] = True  # not back yet
+
+    assert p.resume([p.routes[1]]) == ([], ["Cable cannot be opened at 48000 Hz: Device unavailable"])
+
+    assert p.routes[1].down
+    assert len(p.streams) == 2
+    assert rms(pump(p, {MIC_A: tone(300.0)})[SPEAKERS][-8192:]) > 0.05
 
 
 def test_an_input_overflow_counts_for_every_route_that_starts_there(qapp):
@@ -400,21 +483,38 @@ def break_effects(route: Route) -> None:
     route.effects.process = broken
 
 
-def test_a_failure_on_one_route_silences_every_output_and_is_reported_once(qapp):
+def test_a_failure_on_one_route_silences_only_that_route_and_is_reported_once(qapp):
     p = engine((MIC_A, SPEAKERS), (MIC_B, SPEAKERS), (MIC_B, CABLE))
     p.start()
-    errors = []
-    p.error_occurred.connect(errors.append)
+    failures = []
+    p.route_failed.connect(lambda route, message: failures.append((route, message)))
     x = tone(300.0, 0.5)
-    assert pump(p, {MIC_A: x, MIC_B: x}, blocks=4)[SPEAKERS].any()
+    assert pump(p, {MIC_A: x, MIC_B: x}, blocks=4)[CABLE].any()
 
     break_effects(p.routes[2])
-    played = pump(p, {MIC_A: x, MIC_B: x}, blocks=4)
+    played = pump(p, {MIC_A: x, MIC_B: x}, blocks=8)
 
-    assert not played[SPEAKERS].any()
+    assert failures == [(2, "filter blew up")]
+    assert [route.down for route in p.routes] == [False, False, True]
+    assert not p.failed
     assert not played[CABLE].any()
-    assert errors == ["filter blew up"]
-    assert p.failed
+    assert rms(played[SPEAKERS][-4 * BLOCK :]) > 0.1
+
+
+def test_restart_route_starts_a_route_that_failed_again(qapp):
+    p = engine((MIC_A, SPEAKERS), (MIC_B, CABLE))
+    p.start()
+    break_effects(p.routes[1])
+    pump(p, {MIC_A: tone(300.0), MIC_B: tone(300.0)}, blocks=2)
+    assert p.routes[1].down
+    del p.routes[1].effects.process  # the fault is gone
+
+    assert p.restart_route(p.routes[1]) == []
+
+    assert not p.routes[1].down
+    played = pump(p, {MIC_A: tone(300.0), MIC_B: tone(1000.0)})
+    assert rms(played[CABLE][-8192:]) > 0.05
+    assert rms(played[SPEAKERS][-8192:]) > 0.05
 
 
 def test_restart_clears_a_failure(qapp):

@@ -49,12 +49,14 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - Double-click the tab of a route to give it a name, such as *Discord* or *Headphones*. The tab and the messages about that route use it. Leave the name empty to go back to the number. Names can be changed at any time, also while audio is running
 - Routes cannot be added, removed, or rewired while audio is running
 - There can be up to 64 routes, the most that a scene or the saved settings hold. **Add Route** is greyed out once there are that many
+- **Volume**, beside **Mute**, sets how loud a route plays, from 0 to 100 %. It acts after the effects, and also while **Enable Effects** is off, and leaves the other routes as they are. It can be changed at any time, also while audio is running; a change is faded in over one buffer, so it does not click. It is remembered between launches and saved in scenes. Like Mute, it is not part of a preset: choosing a preset or **Reset to Defaults** leaves it alone, and **Add Route** starts the new route at 100 %. The **Gain** of the effects is still the way to make a route louder
 - **Mute**, under the meters of a route, silences that route alone. Nothing of it is played, while its input meter still shows what comes in and the other routes play on. Its effects keep running, so unmuting picks up at once. The tab of a muted route says *(muted)*. Mute can be switched at any time, also while audio is running, and is remembered between launches. It is not part of a preset
-- **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a buffer size or number of pitch voices that a preset or **Reset to Defaults** gave it while audio ran takes effect (the two controls themselves are locked while audio runs). One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), all audio stops and the app waits for the device as it does for one that stops responding (see [Devices](#devices)); **Stop** gives up waiting
+- **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a buffer size or number of pitch voices that a preset or **Reset to Defaults** gave it while audio ran takes effect (the two controls themselves are locked while audio runs). One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), the routes on it wait for it while the others play on, as for a device that stops responding (see [Devices](#devices)). **Restart Route** also starts a route that stopped after an error or that waits for a device
+- **Routes > Overview...** shows every route at a glance, grouped by input. Each input, such as a microphone or the end of a virtual cable an application plays into, is listed with the routes that take it, the output each one goes to (and the channel, where one is picked), and the state of each route: *running*, *stopped*, or *waiting for a device*, and whether it is *muted*, turned down (*volume 40 %*) or has its *effects off*. Virtual cables carry the plug icon there too. A device that is not plugged in now is marked *(not listed)*. The overview keeps up while it is open, also while audio runs. Double-click a route to show its tab
 
 ### Scenes
 
-A **scene** is a whole setup kept under a name: every route, with its name, its devices and channels, whether it is muted, and its effect and voice settings (everything a preset holds, plus **Enable Effects** and the pitch voices). Use one per occasion, such as *Stream* or *Late call*, and switch between them in one step.
+A **scene** is a whole setup kept under a name: every route, with its name, its devices and channels, whether it is muted, its volume, and its effect and voice settings (everything a preset holds, plus **Enable Effects** and the pitch voices). Use one per occasion, such as *Stream* or *Late call*, and switch between them in one step.
 
 - **Scenes > Save Scene...** saves the routes as they are. Saving under a name already in use asks before replacing that scene
 - **Scenes > Load Scene** lists your scenes; choosing one replaces every route with those of the scene, adding or removing tabs as needed. A scene is only loaded when you choose it, never when the app starts
@@ -71,11 +73,14 @@ A **scene** is a whole setup kept under a name: every route, with its name, its 
 
 - Any input and output device on the system can be used
 - Only WASAPI devices are listed by default, since that is the low-latency interface on Windows. **Show all devices** lists the others too. Where there is no WASAPI (macOS, Linux), every device is listed
+- Virtual cables are marked in the device lists with a small plug icon. Hovering over one says which cable it is and what that end of it is for, and the log names the cables among the devices found. See [Virtual cables](#virtual-cables) for the cables that are recognised
 - **Refresh** finds devices that were plugged in after the app was started. If a device a route used is gone, the status line says so and names the device selected in its place. Once the device is back, it is selected again, unless you picked another device in the meantime or started audio on the one in its place
 - If the audio system cannot be asked for devices (for example while Windows restarts its audio service), the lists are left empty and the status line says why. **Start** gives the same reason. The next **Refresh**, device change, or reconnect attempt tries again, and selects the devices that were chosen once they are listed. This holds when the app opens too: the window still opens, and the devices used last time are selected once the audio system answers
 - A device a route used last time that is not plugged in when the app starts is reported in the status line (which device of which route was not found) and kept in the same way: it is selected again once it is back, and closing the app remembers it rather than the device shown in its place, unless you picked another device or started audio on that one
 - The sample rate is chosen to suit every device in use, including a device set to a rate such as 88.2 or 192 kHz in Windows. If the devices have no rate in common, the status line says which rate each is set to. A device that cannot be opened at all, for example because another program holds it, is named with the reason
-- If a device is unplugged or stops while audio runs, audio stops and the status line names the device. The app then looks for it every 2 seconds and starts again on the same devices as soon as they are all back, for up to a minute. It never starts a route on another device in place of the lost one. Until then the routes stay locked; **Stop** gives up waiting and says which device is not back
+- If a device is unplugged or stops while audio runs, only the routes that use it stop; the other routes play on. The status line names the device, and the tabs of those routes say *(waiting)*. The app tries the device again every 2 seconds, and at once when Windows reports a device change, and starts those routes again as soon as it can be opened, for up to a minute. It never starts a route on another device in place of the lost one. While other routes play, the app can only open the device again where it was: one that comes back as a different device (on another USB port, say) is found after **Stop** and **Refresh**. If it does not come back in time, the tabs say *(stopped)*, and **Restart Route** tries again
+- If no route is left playing, audio stops and the status line names the device. The app then looks for every device every 2 seconds and starts again on the same devices as soon as they are all back, for up to a minute. Until then the routes stay locked; **Stop** gives up waiting and says which device is not back
+- If the effects of a route fail, that route stops, its tab says *(stopped)* and the status line says why. The other routes play on, and **Restart Route** starts it again. If it was the last route playing, audio stops
 - Devices plugged in or removed while audio is stopped are found without pressing **Refresh**, and the status line names them (Windows only). A change while audio runs is taken in at **Stop**, or when audio stops after an error
 
 ### Interface
@@ -85,12 +90,36 @@ A **scene** is a whole setup kept under a name: every route, with its name, its 
 - **Enable Effects** switches the whole chain of a route off and passes its input through untouched. Switching it back on starts the effects afresh: nothing said before is played again through the delay or the pitch shifter
 - A keyboard shortcut can do the same from any application, for use in the middle of a game or a call. Set it under **Advanced Settings**, and turn it off there with **Remove**; each route can have one. Windows only
 - A shortcut with Shift and a digit, such as Ctrl+Shift+1, is recorded as that digit, whatever symbol the keyboard types with Shift
-- The routes, with their names, devices, settings, shortcuts, and whether they are muted, are remembered between launches
+- The routes, with their names, devices, settings, shortcuts, volume, and whether they are muted, are remembered between launches
 - A remembered shortcut that cannot be used when the app starts (another application has it) is named in the status line and kept: it is tried again at the next start, until you set another one or press **Remove**
 - Problems are shown in the status line: a device that could not be opened or that stopped while running, a preset that could not be read, a shortcut that is already taken. Hover over it to read a message that does not fit
 - **Open Log Folder**, at the foot of **Advanced Settings**, opens the folder of the log, where everything the status line said is kept with more detail. See [The log](#the-log)
 
-## Recommended Setup: VB-Audio Virtual Cable
+## Virtual cables
+
+A virtual cable is a driver that adds a pair of devices: whatever is played into one end comes out of the other. OpenVChange uses them in two ways:
+
+- **Into another application.** A route plays into a cable, and the application (Discord, OBS, a game) takes the other end as its microphone. This is how a changed voice reaches a call.
+- **Out of another application.** An application plays into a cable instead of a real device, and a route takes the other end as its input and sends it on to the device of your choice, with effects, volume and mute of its own. With a cable per application, each application can go to its own device, or several can be mixed into one.
+
+### Cables that are recognised
+
+These are marked in the device lists. A cable that is not in this list, or that you renamed, works all the same: it is just not marked.
+
+| System | Cables |
+|--------|--------|
+| Windows | [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (also Cable A+B and C+D), Hi-Fi Cable, [Voicemeeter](https://vb-audio.com/Voicemeeter/) (every edition), [VB-Audio Matrix](https://vb-audio.com/Matrix/) and Matrix Coconut, and other VB-Audio virtual devices; Virtual Audio Cable; Voicemod |
+| macOS | BlackHole, VB-Cable for Mac, Loopback (under its default name, Loopback Audio), Soundflower, Background Music |
+| Linux | The ALSA loopback card (`snd-aloop`), and PulseAudio or PipeWire null sinks where they are listed |
+
+Cables are recognised by the names their drivers give their devices, since no driver says that a device is virtual.
+
+### When no cable is found
+
+- If devices are listed but none of them is a virtual cable, the **Main** tab of every route says so under the device lists, and says how to get one on your system: VB-Audio Virtual Cable on Windows (restart after installing it), BlackHole on macOS, the ALSA loopback card on Linux. The same note is at the foot of **Routes > Overview**. If a cable is listed only under an audio system that is hidden (MME, say), the note tells you to tick **Show all devices** instead
+- If the cable a route was set to is not listed now (at launch, after **Refresh**, from a scene, or while audio waits for it), that route's tab and the overview name it and say how to bring it back: install it again (and restart, on Windows), or choose another device. On Linux the loopback card is gone after a restart unless the system loads it at boot: `sudo modprobe snd-aloop` loads it again. The status line still says which device was not found, as for any device
+
+### Windows: a changed voice into another application
 
 To route processed audio into other applications (Discord, OBS, games, etc.), install **[VB-Audio Virtual Cable](https://vb-audio.com/Cable/)**. This creates a virtual audio device that acts as a bridge:
 
@@ -105,6 +134,22 @@ To route processed audio into other applications (Discord, OBS, games, etc.), in
 This routes your microphone through OpenVChange's processing pipeline and into whatever application you choose.
 
 To hear yourself as well, press **Add Route** and, on the **Route 2** tab, set the output to your headphones. It starts with the same effects as Route 1; switch **Enable Effects** off for it to hear your own voice unchanged while the application gets the changed one.
+
+### Windows: an application through OpenVChange to a device of your choice
+
+1. Install a cable for each application to route on its own: VB-Audio Virtual Cable gives one, Cable A+B and C+D two more each, and Voicemeeter or VB-Audio Matrix give several
+2. Send the application to the cable. On Windows 11, open **Settings > System > Sound > Volume mixer** while the application plays sound, and set its **Output device** to the cable's input end (for example **CABLE Input**). On Windows 10 the same is under **Settings > System > Sound > App volume and device preferences**. Many applications also have an output setting of their own
+3. In OpenVChange, set the input of a route to the cable's other end (**CABLE Output (VB-Audio Virtual Cable)**) and its output to the device that should play the application: headphones, speakers, or another cable. Switch **Enable Effects** off to pass it through unchanged, and use **Volume** and **Mute** to mix it with the other routes
+4. Press **Start**
+
+The many inputs and outputs of VB-Audio Matrix are channels of a few devices: pick a channel on each side of the route, as described under [Routing](#routing).
+
+### macOS and Linux
+
+OpenVChange is mostly tested on Windows; these steps have not been checked on a Mac or on Linux.
+
+- **macOS.** Install [BlackHole](https://existential.audio/blackhole/) or VB-Cable for Mac. macOS has no output setting per application: choose the cable in the application's own audio settings, or make it the output of the whole system under **System Settings > Sound > Output**. Then set the input of a route to the cable and its output to your speakers or headphones. macOS asks whether OpenVChange (or the terminal it runs from) may use the microphone the first time it opens an input, and a cable counts as one
+- **Linux.** `sudo modprobe snd-aloop` adds an ALSA card named Loopback, listed as `Loopback: PCM (hw:N,0)` and `Loopback: PCM (hw:N,1)`: what is played on one comes out of the other. Send the application to it (with PulseAudio or PipeWire, `pavucontrol` moves an application's stream to the Loopback card), and route the other end to a device of your choice. PortAudio reaches devices through ALSA, so a PulseAudio or PipeWire null sink is only listed by name where the system exposes it to ALSA
 
 ## Requirements
 

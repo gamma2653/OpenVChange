@@ -29,11 +29,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openvchange import __version__, instance, logs, presets, resources, scenes, settings
+from openvchange import __version__, cables, instance, logs, presets, resources, scenes, settings
 from openvchange.audio import AudioProcessor, AudioStartError, DeviceScanError, describe
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.devicewatch import DeviceWatcher
 from openvchange.hotkey import HotkeyError
+from openvchange.overview import End, Group, RouteRow, RoutesOverview
 from openvchange.route_panel import DEVICE_IDENTITY_ROLE, RoutePanel
 from openvchange.widgets import PresetList, StatusLine
 
@@ -67,6 +68,25 @@ def clean_route_name(text):
     return " ".join(text.split())[:ROUTE_NAME_MAX].strip()
 
 
+def sentence(text):
+    """Text with its first letter capitalised, to begin a sentence."""
+    return text[:1].upper() + text[1:]
+
+
+def cable_of(identity):
+    """The product of the virtual cable a device is, from its identity ("<host API>: <name>"), or None."""
+    if not isinstance(identity, str):
+        return None
+    _host_api, separator, name = identity.partition(": ")
+    return cables.virtual_cable(name if separator else identity)
+
+
+def overview_end(end):
+    """An end of a route as route_ends() gives it, for the overview."""
+    identity, channel, name, listed = end
+    return End(name, channel, cable_of(identity), listed)
+
+
 class MainWindow(QMainWindow):
     """Main application window: a tab per route, and what applies to all of them."""
 
@@ -88,7 +108,7 @@ class MainWindow(QMainWindow):
 
         self.audio_processor = AudioProcessor()
         self.audio_processor.levels_changed.connect(self.update_level_meters)
-        self.audio_processor.error_occurred.connect(self.on_audio_error)
+        self.audio_processor.route_failed.connect(self.on_route_failed)
         self.audio_processor.stream_lost.connect(self.on_stream_lost)
 
         # A stream whose device goes away just stops, without an error. This looks for
@@ -105,6 +125,15 @@ class MainWindow(QMainWindow):
         self.reconnect_wanted = []  # per route, the device, channel and name on each side
         self.reconnect_notes = []  # why the last attempt could not start, every device being back
         self.wait_cause = ""  # what the wait is for, as messages say it: "<devices> stopped responding"
+
+        # While other routes play on: the panels of routes whose device stopped responding,
+        # each with what the wait is for. They are tried again every RECONNECT_MS, on the
+        # devices they had (try_resume()), RECONNECT_ATTEMPTS times.
+        self.resume_timer = QTimer(self)
+        self.resume_timer.setInterval(RECONNECT_MS)
+        self.resume_timer.timeout.connect(self.try_resume)
+        self.resume_attempts = 0
+        self.waiting = {}
 
         # Windows says when devices are plugged in or removed. While audio runs the lists
         # cannot be brought up to date, so that waits for Stop.
@@ -138,6 +167,12 @@ class MainWindow(QMainWindow):
         self.scene_entries = []
         self.reported_scene_skipped = []
         self.last_scene_name = ""
+        # What the device lists hold that the cable hints need (note_cables()): whether any
+        # device is listed, whether one of them is a virtual cable, and the name of a cable
+        # listed only under a host API that the device filter hides.
+        self.devices_listed = False
+        self.cable_listed = False
+        self.cable_hidden = None
 
         self.init_ui()
         self.log_devices()
@@ -171,6 +206,12 @@ class MainWindow(QMainWindow):
         self.rename_scene_menu = self.scenes_menu.addMenu("&Rename Scene")
         self.delete_scene_menu = self.scenes_menu.addMenu("&Delete Scene")
         self.scenes_menu.aboutToShow.connect(self.refresh_scene_menus)
+
+        # Every route at a glance: which input goes to which outputs, and in what state.
+        self.routes_menu = self.menuBar().addMenu("&Routes")
+        self.routes_menu.addAction("&Overview...").triggered.connect(self.show_overview)
+        self.overview = RoutesOverview(self)
+        self.overview.route_chosen.connect(self.show_route)
 
         # A tab per route, each with tabs of its own
         self.tabs = QTabWidget()
@@ -265,9 +306,17 @@ class MainWindow(QMainWindow):
         panel.open_log_requested.connect(self.on_open_log_folder)
         panel.muted_changed.connect(self.on_route_muted)
         panel.restart_requested.connect(self.on_restart_requested)
+        # The overview and the cable hint follow what the tab shows.
+        for picker in (panel.input, panel.output):
+            picker.device.currentIndexChanged.connect(self.on_route_changed)
+            picker.channel.currentIndexChanged.connect(self.on_route_changed)
+        panel.volume_slider.valueChanged.connect(self.on_route_changed)
+        panel.effects_checkbox.toggled.connect(self.on_route_changed)
         panel.show_log(self.log_path, self.log_problem)
         panel.shortcut_owner = self.shortcut_owner_for(panel)
-        panel.populate_devices(self.devices(), self.show_all_devices)
+        devices = self.devices()
+        self.note_cables(devices)
+        panel.populate_devices(devices, self.show_all_devices)
         panel.route_name = ""  # none: the route is known by its number
         self.routes.append(panel)
         self.tabs.addTab(panel, "")
@@ -313,6 +362,10 @@ class MainWindow(QMainWindow):
             title = self.route_title(index)
             if panel.mute_checkbox.isChecked():
                 title += " (muted)"
+            if panel in self.waiting:
+                title += " (waiting)"
+            elif self.audio_processor.running and panel.route.down:
+                title += " (stopped)"
             # A single & would mark a keyboard shortcut on the tab, not show itself.
             self.tabs.setTabText(index, title.replace("&", "&&"))
             self.tabs.setTabToolTip(index, "Double-click to rename this route")
@@ -321,6 +374,7 @@ class MainWindow(QMainWindow):
                 if button is not None:
                     button.setVisible(len(self.routes) > 1)
                     button.setEnabled(not self.audio_active())
+        self.update_route_views()
 
     def route_title(self, index):
         """What the tab of a route says: its name, or its number."""
@@ -330,6 +384,10 @@ class MainWindow(QMainWindow):
         """How messages refer to a route: route \"Discord\", or route 2."""
         name = self.routes[index].route_name
         return f'route "{name}"' if name else f"route {index + 1}"
+
+    def route_labels(self, panels):
+        """Routes as messages name them, in the order of the tabs: route 2 and route \"Discord\"."""
+        return " and ".join(self.route_label(index) for index, panel in enumerate(self.routes) if panel in panels)
 
     def rename_route(self, index, name):
         """Give a route a name; an empty one gives it back its number."""
@@ -357,6 +415,148 @@ class MainWindow(QMainWindow):
     def on_route_muted(self, muted):
         """A route was muted or unmuted: its tab says so."""
         self.name_routes()
+
+    # --- the overview and the cable hints ----------------------------------------------
+
+    def on_route_changed(self, _value=None):
+        """A device, channel or volume of a route changed, or its effects were switched."""
+        self.update_route_views()
+
+    def update_route_views(self):
+        """Bring the cable hint of every tab, and the overview while it is open, up to date."""
+        for index, panel in enumerate(self.routes):
+            panel.show_cable_hint(self.cable_hint(index))
+        if self.overview.isVisible():
+            self.overview.show_routes(self.route_groups(), self.overview_note())
+
+    def show_overview(self):
+        """Open the overview of the routes, or bring it to the front."""
+        self.overview.show_routes(self.route_groups(), self.overview_note())
+        self.overview.show()
+        self.overview.raise_()
+        self.overview.activateWindow()
+
+    def show_route(self, index):
+        """Show the tab of a route that was chosen in the overview."""
+        if 0 <= index < len(self.routes):
+            self.tabs.setCurrentIndex(index)
+            self.raise_()
+            self.activateWindow()
+
+    def route_ends(self, index):
+        """Each end of a route as the user chose it: {"input": (identity, channel, name, listed), ...}.
+
+        While a lost device is waited for, or after one went away (`stand_ins`), a list may
+        show another device in its place: the device the user chose is the one given, by
+        the name its list showed for it. `listed` says whether its list holds it now.
+        """
+        panel = self.routes[index]
+        ends = {}
+        for side, picker in (("input", panel.input), ("output", panel.output)):
+            stand_in = self.stand_ins.get(picker)
+            if self.reconnect_timer.isActive():
+                identity, channel, name = self.reconnect_wanted[index][side]
+            elif stand_in is not None and stand_in[3] == picker.identity():
+                identity, channel, name = stand_in[:3]
+            else:
+                identity, channel, name = picker.identity(), picker.channel.currentData(), picker.device.currentText()
+            ends[side] = (identity, channel, name, identity is not None and picker.identity() == identity)
+        return ends
+
+    def route_states(self, index):
+        """What matters about a route now, as the overview says it: whether it plays, then how."""
+        panel = self.routes[index]
+        if self.reconnect_timer.isActive():
+            states = [f"waiting for its devices ({self.wait_cause})"]
+        elif panel in self.waiting:
+            states = [f"waiting for a device ({self.waiting[panel]})"]
+        elif self.audio_processor.running:
+            states = ["stopped (Restart Route starts it)" if panel.route.down else "running"]
+        else:
+            states = ["stopped"]
+        if panel.mute_checkbox.isChecked():
+            states.append("muted")
+        volume = panel.volume_slider.value()
+        if volume != settings.FULL_VOLUME:
+            states.append(f"volume {volume} %")
+        if not panel.effects_checkbox.isChecked():
+            states.append("effects off")
+        return states
+
+    def route_groups(self):
+        """The routes by input, for the overview: a Group per input device and channel, in the order of the tabs."""
+        groups = {}
+        for index in range(len(self.routes)):
+            ends = self.route_ends(index)
+            key = ends["input"][:2]
+            if key not in groups:
+                groups[key] = Group(overview_end(ends["input"]), [])
+            output = overview_end(ends["output"])
+            # The panel's id() is the key: it stays with the route while others are added or removed.
+            row = RouteRow(index, self.route_title(index), output, self.route_states(index), id(self.routes[index]))
+            groups[key].routes.append(row)
+        return list(groups.values())
+
+    def note_cables(self, devices):
+        """Remember what the lists hold that the cable hints need. Only while no stream is open."""
+        self.devices_listed = bool(devices)
+        self.cable_listed = any(cables.virtual_cable(device.name) is not None for device in devices)
+        self.cable_hidden = None
+        if devices and not self.cable_listed and not self.show_all_devices:
+            for device in self.audio_processor.list_devices(all_host_apis=True):
+                if cables.virtual_cable(device.name) is not None:
+                    self.cable_hidden = device.name
+                    break
+
+    def gone_cable(self, index):
+        """The first end of a route that is a virtual cable not listed now: (side, name, product), or None.
+
+        Nothing is gone while PortAudio could not look for devices: nothing is listed then.
+        """
+        if self.scan_problem is not None:
+            return None
+        for side, (identity, _channel, name, listed) in self.route_ends(index).items():
+            product = cable_of(identity)
+            if product is not None and not listed:
+                return side, name, product
+        return None
+
+    def no_cable_note(self):
+        """What to say while devices are listed but none is a virtual cable, or ""."""
+        if self.scan_problem is not None or not self.devices_listed or self.cable_listed:
+            return ""
+        if self.cable_hidden is not None:
+            return f'No virtual cable is listed, but "{self.cable_hidden}" is one: tick Show all devices to list it.'
+        return cables.none_found()
+
+    def cable_hint(self, index):
+        """What the tab of a route says about virtual cables: its own cable if it is gone, else whether there is none."""
+        gone = self.gone_cable(index)
+        if gone is None:
+            return self.no_cable_note()
+        side, name, product = gone
+        return (
+            f'The {side} device of this route, "{name}", is a virtual cable ({product}) that is not listed now. '
+            f"{cables.bring_back(product)}."
+        )
+
+    def overview_note(self):
+        """What the overview says below the routes: why no device is listed, each cable that is gone, or that there is none."""
+        if self.scan_problem is not None:
+            return f"{self.no_devices_listed()}."
+        notes = []
+        for index in range(len(self.routes)):
+            gone = self.gone_cable(index)
+            if gone is not None:
+                side, name, product = gone
+                notes.append(
+                    f'The {side} device of {self.route_label(index)}, "{name}", is a virtual cable ({product}) '
+                    f"that is not listed now. {cables.bring_back(product)}."
+                )
+        no_cable = self.no_cable_note()
+        if no_cable:
+            notes.append(no_cable)
+        return "\n".join(notes)
 
     def shortcut_owner_for(self, panel):
         """What a panel calls to learn which other route uses a shortcut.
@@ -420,10 +620,11 @@ class MainWindow(QMainWindow):
         """Write every device PortAudio found to the log, whatever the filter shows."""
         if not logger.isEnabledFor(logging.INFO):
             return
-        found = [
-            f"{device.identity} ({device.input_channels} in, {device.output_channels} out)"
-            for device in self.audio_processor.list_devices(all_host_apis=True)
-        ]
+        found = []
+        for device in self.audio_processor.list_devices(all_host_apis=True):
+            cable = cables.virtual_cable(device.name)
+            kind = f", virtual cable: {cable}" if cable is not None else ""
+            found.append(f"{device.identity} ({device.input_channels} in, {device.output_channels} out{kind})")
         logger.info("Devices found: %s", "; ".join(found) or "none")
 
     def populate_devices(self):
@@ -433,6 +634,7 @@ class MainWindow(QMainWindow):
         in its place. Returns a note for each of those, for the status line.
         """
         devices = self.devices()
+        self.note_cables(devices)
         several = len(self.routes) > 1
         notes = []
         for index, panel in enumerate(self.routes):
@@ -440,6 +642,7 @@ class MainWindow(QMainWindow):
             for side, gone, now in panel.populate_devices(devices, self.show_all_devices):
                 instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
                 notes.append(f'the {side} device{of_route}, "{gone}", is not listed any more: {instead}')
+        self.update_route_views()
         return notes
 
     def set_show_all_devices(self, checked):
@@ -575,6 +778,7 @@ class MainWindow(QMainWindow):
             else:
                 # Still away. What stands in for it may have changed too.
                 self.stand_ins[picker] = (*chosen[:3], picker.identity())
+        self.update_route_views()
         return problem + notes
 
     def on_devices_changed(self):
@@ -588,6 +792,9 @@ class MainWindow(QMainWindow):
             return
         if self.audio_processor.running:
             self.devices_changed = True  # PortAudio cannot look while a stream is open
+            if self.waiting:
+                self.resume_timer.start()  # the next attempt counts from this one
+                self.try_resume(counted=False)
             return
         notes = self.rescan_devices()
         if notes:
@@ -858,6 +1065,7 @@ class MainWindow(QMainWindow):
                     output_channel=chosen["output"][1],
                     muted=panel.mute_checkbox.isChecked(),
                     preset={k: v for k, v in panel.get_preset().items() if k not in scenes.LEFT_OUT},
+                    volume=panel.volume_slider.value(),
                 )
             )
         return scenes.Scene(tuple(routes), self.show_all_devices)
@@ -973,6 +1181,7 @@ class MainWindow(QMainWindow):
             panel.route_name = clean_route_name(route.name)
             panel.apply_preset({**defaults, **route.preset})  # checked by scenes.read()
             panel.mute_checkbox.setChecked(route.muted)
+            panel.volume_slider.setValue(route.volume)
         self.name_routes()
 
         missing = [f"no devices could be listed: {self.scan_problem}"] if self.scan_problem is not None else []
@@ -993,6 +1202,7 @@ class MainWindow(QMainWindow):
                 self.stand_ins[picker] = (identity, channel, label, picker.identity())
         self.tabs.setCurrentIndex(0)
         self.show_matching_builtin_preset()
+        self.update_route_views()
         return missing
 
     def on_rename_scene(self, name):
@@ -1076,6 +1286,8 @@ class MainWindow(QMainWindow):
         away is put back in their place any more.
         """
         self.stand_ins.clear()
+        self.resume_timer.stop()
+        self.waiting.clear()
         self.stream_watch.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
@@ -1128,6 +1340,8 @@ class MainWindow(QMainWindow):
         self.stream_watch.stop()
         self.reconnect_timer.stop()
         self.reconnect_notes = []
+        self.resume_timer.stop()
+        self.waiting.clear()
         self.audio_processor.stop()
 
         self.start_button.setEnabled(True)
@@ -1145,12 +1359,85 @@ class MainWindow(QMainWindow):
             panel.show_dropouts(self.audio_processor.dropouts(panel.route))
         self.audio_processor.check_streams()
 
-    def on_stream_lost(self, devices):
-        """A device stopped responding while audio ran: stop, and start again once it is back."""
-        self.wait_for_devices(
-            f"{devices} stopped responding",
-            f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up",
+    def on_stream_lost(self, devices, indexes):
+        """A device stopped responding while audio ran: the routes on it wait for it while the others play on.
+
+        When no route runs any more, every stream stops, and audio starts again once every
+        device is back (`wait_for_devices()`).
+        """
+        cause = f"{devices} stopped responding"
+        if self.audio_processor.failed:
+            self.wait_for_devices(cause, f"Status: {cause}. Trying to reconnect; press Stop to give up")
+            return
+        for index in indexes:
+            self.waiting[self.routes[index]] = cause
+            self.routes[index].reset_level_meters()
+        self.wait_for_routes()
+        self.status_label.setText(
+            f"Status: {cause}. Waiting to start {self.route_labels(self.waiting)} again; the other routes play on"
         )
+
+    def wait_for_routes(self):
+        """Try the routes in `waiting` again every RECONNECT_MS while the others play on, counting from now."""
+        self.resume_attempts = 0
+        self.resume_timer.start()
+        self.name_routes()
+
+    def try_resume(self, counted=True):
+        """Start the routes that wait for a device again, on the devices they had, while the others play on.
+
+        PortAudio cannot look for devices while a stream is open, so each device is tried
+        where it was (`AudioProcessor.resume()`); one that came back as another device is
+        found after Stop and Refresh. Gives up after RECONNECT_ATTEMPTS timed tries, and the
+        routes then stay stopped until Restart Route. A try made at once on a device change
+        does not count (`counted` False), as in try_reconnect().
+        """
+        processor = self.audio_processor
+        if self.closed or not processor.running or not self.waiting:
+            self.resume_timer.stop()
+            return
+        if counted:
+            self.resume_attempts += 1
+            logger.info(
+                "Trying the devices of the waiting routes again (attempt %d of %d)",
+                self.resume_attempts,
+                RECONNECT_ATTEMPTS,
+            )
+        else:
+            logger.info("Trying the devices of the waiting routes again after a device change")
+        panels = list(self.waiting)
+        running, problems = processor.resume([panel.route for panel in panels])
+        back = [panel for panel in panels if panel.route in running]
+        causes = []
+        for panel in back:
+            cause = self.waiting.pop(panel)
+            if cause not in causes:
+                causes.append(cause)
+            panel.show_dropouts(processor.dropouts(panel.route))
+        said = ""
+        if back:
+            verb = "is" if len(back) == 1 else "are"
+            said = f"{sentence(self.route_labels(back))} {verb} running again"
+        if not self.waiting:
+            self.resume_timer.stop()
+            self.name_routes()
+            self.status_label.setText(f"Status: {said} after {' and '.join(causes)}")
+            return
+
+        why = f" ({'; '.join(problems)})" if problems else ""
+        waiting = self.route_labels(self.waiting)
+        if self.resume_attempts >= RECONNECT_ATTEMPTS:
+            seconds = RECONNECT_ATTEMPTS * RECONNECT_MS // 1000
+            self.resume_timer.stop()
+            self.waiting.clear()
+            status = (
+                f"Gave up waiting to start {waiting} again after {seconds} seconds{why}. The other routes play on; "
+                "press Restart Route to try again, or Stop and then Refresh to look for the devices anew"
+            )
+        else:
+            status = f"Waiting to start {waiting} again{why}; the other routes play on"
+        self.name_routes()
+        self.status_label.setText(f"Status: {said}. {status}" if said else f"Status: {status}")
 
     def update_restart_buttons(self):
         """Restart Route is for a route whose audio runs."""
@@ -1169,23 +1456,41 @@ class MainWindow(QMainWindow):
 
         Its devices are opened again and its effects start clean, with the buffer size and
         pitch voices its controls show. A route that shares a device with it pauses for a
-        moment. If a device cannot be opened again, every stream has stopped, and the window
-        waits for the devices as after one that stopped responding.
+        moment. This is also how a route that stopped, after an audio error or a device that
+        did not come back, starts again. If a device cannot be opened, the routes left
+        without it wait for it while the others play on (`try_resume()`); when no route plays
+        any more, the window waits for every device as after one that stopped responding.
         """
         processor = self.audio_processor
         if not processor.running or processor.failed:
-            return  # nothing runs, or a failure is about to be reported
+            return  # nothing runs, or the window is about to stop or wait
         panel = self.routes[index]
         label = self.route_label(index)
         buffer_size, voices = panel.stream_settings()
+        playing = [other for other in self.routes if not other.route.down]
         try:
             interrupted = processor.restart_route(panel.route, buffer_size, voices)
         except AudioStartError as e:
-            self.wait_for_devices(
-                f"{label} could not be restarted",
-                f"Status: Could not restart {label}: {e}. Trying to start again; press Stop to give up",
+            cause = f"{label} could not be restarted"
+            if processor.failed:
+                self.wait_for_devices(
+                    cause, f"Status: Could not restart {label}: {e}. Trying to start again; press Stop to give up"
+                )
+                return
+            for other in self.routes:
+                if other.route.down and (other is panel or other in playing):
+                    self.waiting.setdefault(other, cause)
+                    other.reset_level_meters()
+            self.wait_for_routes()
+            self.status_label.setText(
+                f"Status: Could not restart {label}: {e}. Waiting to start {self.route_labels(self.waiting)} again; "
+                "the other routes play on"
             )
             return
+        self.waiting.pop(panel, None)
+        if not self.waiting:
+            self.resume_timer.stop()
+        self.name_routes()
         panel.reset_level_meters()
         panel.show_dropouts(0)
         status = f"Status: Restarted {label}"
@@ -1203,6 +1508,8 @@ class MainWindow(QMainWindow):
         such as "<devices> stopped responding"; `status` is said now.
         """
         self.stream_watch.stop()
+        self.resume_timer.stop()
+        self.waiting.clear()
         self.audio_processor.stop()
         for panel in self.routes:
             panel.reset_level_meters()
@@ -1220,6 +1527,7 @@ class MainWindow(QMainWindow):
         self.devices_changed = False  # every attempt looks for devices again
         self.reconnect_timer.start()
         self.update_restart_buttons()
+        self.name_routes()
         self.status_label.setText(status)
 
     def try_reconnect(self, counted=True):
@@ -1306,6 +1614,7 @@ class MainWindow(QMainWindow):
                 now = picker.device.currentText()
                 instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
                 notes.append(f'the {side} device{of_route}, "{shown}", is not back: {instead}')
+        self.update_route_views()
         return missing, notes
 
     def set_locked(self, locked):
@@ -1322,6 +1631,25 @@ class MainWindow(QMainWindow):
         if notes:
             status += f". Devices changed while audio ran ({'; '.join(notes)})"
         self.status_label.setText(status)
+
+    def on_route_failed(self, index, message):
+        """Processing failed on a route: it stops while the others play on. With none left playing, audio stops."""
+        processor = self.audio_processor
+        if not processor.running or not 0 <= index < len(self.routes):
+            return  # a late report, after audio stopped
+        if processor.failed:
+            self.on_audio_error(message)
+            return
+        panel = self.routes[index]
+        if not panel.route.down:
+            return  # started again since
+        self.waiting.pop(panel, None)
+        panel.reset_level_meters()
+        self.name_routes()
+        self.status_label.setText(
+            f"Status: {sentence(self.route_label(index))} stopped after an audio error: {message}. "
+            "The other routes play on; press Restart Route on its tab to start it again"
+        )
 
     # --- the log -------------------------------------------------------------------
 
@@ -1406,6 +1734,7 @@ class MainWindow(QMainWindow):
             notes += [f"{label}: {note}" if several else note for note in route_notes]
             panel.apply_preset(values)
             panel.mute_checkbox.setChecked(route["muted"])  # true or false: settings.routes() checked it
+            panel.volume_slider.setValue(route["volume"])  # 0 to 100: checked there too
             for side, picker in (("input", panel.input), ("output", panel.output)):
                 identity, channel = route[f"{side}_device"], route[f"{side}_channel"]
                 if picker.restore(identity, channel):
@@ -1455,17 +1784,7 @@ class MainWindow(QMainWindow):
         While a lost device is waited for, or after one went away (`stand_ins`), a list may
         show another device in its place: the device the user chose is the one given.
         """
-        if self.reconnect_timer.isActive():
-            return {side: wanted[:2] for side, wanted in self.reconnect_wanted[index].items()}
-        panel = self.routes[index]
-        chosen = {}
-        for side, picker in (("input", panel.input), ("output", panel.output)):
-            stand_in = self.stand_ins.get(picker)
-            if stand_in is not None and stand_in[3] == picker.identity():
-                chosen[side] = stand_in[:2]
-            else:
-                chosen[side] = (picker.identity(), picker.channel.currentData())
-        return chosen
+        return {side: end[:2] for side, end in self.route_ends(index).items()}
 
     def save_settings(self):
         """Remember the routes and their settings for the next session.
@@ -1487,6 +1806,7 @@ class MainWindow(QMainWindow):
                     # One kept from the saved settings, which could not be used, is saved again.
                     "shortcut": self.shortcut_to_save(index),
                     "muted": panel.mute_checkbox.isChecked(),
+                    "volume": panel.volume_slider.value(),
                     "preset": panel.get_preset(),
                 }
             )
@@ -1538,7 +1858,9 @@ class MainWindow(QMainWindow):
             self.session_app = None
         self.stream_watch.stop()
         self.reconnect_timer.stop()
+        self.resume_timer.stop()
         self.device_watch.close()
+        self.overview.close()
         for panel in self.routes:
             panel.close_shortcut()
         self.audio_processor.shut_down()
