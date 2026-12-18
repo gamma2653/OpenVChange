@@ -863,8 +863,12 @@ class AudioProcessor(QObject):
             else:
                 self.open_output(device, channels, buffer_frames(users))
             self.streams[-1].start_stream()
+        except AudioStartError as e:  # check_reopen() has worded it for the status line
+            return self.failed_open(opened, str(e))
         except Exception as e:  # PortAudio raises several unrelated types
-            return self.failed_open(opened, self.device_name(device), e)
+            name = self.device_name(device)
+            logger.exception("Could not open the stream of %s again", name)
+            return self.failed_open(opened, f"{name}: {describe(e)}")
         return None
 
     def open_alone(self, route: Route) -> str | None:
@@ -883,21 +887,20 @@ class AudioProcessor(QObject):
                 output_device=route.output_device,
             )
             self.streams[-1].start_stream()
+        except AudioStartError as e:  # check_reopen() has worded it for the status line
+            return self.failed_open(opened, str(e))
         except Exception as e:  # PortAudio raises several unrelated types
             names = f"{self.device_name(route.input_device)} and {self.device_name(route.output_device)}"
-            return self.failed_open(opened, names, e)
+            logger.exception("Could not open the stream of %s again", names)
+            return self.failed_open(opened, f"{names}: {describe(e)}")
         return None
 
-    def failed_open(self, opened: int, devices: str, error: Exception) -> str:
-        """Close the streams opened from position `opened` on, after `error`. Returns why, for the status line.
+    def failed_open(self, opened: int, problem: str) -> str:
+        """Close the streams opened from position `opened` on, after an open failed. Returns `problem`.
 
-        Called from the `except` that caught the error, so that its traceback is logged.
+        `problem` is why, for the status line. The `except` that caught the error logs its traceback
+        itself, so that a broad `except` is seen to handle what it catches.
         """
-        if isinstance(error, AudioStartError):
-            problem = str(error)
-        else:
-            logger.exception("Could not open the stream of %s again", devices)
-            problem = f"{devices}: {describe(error)}"
         self.drop_streams(range(opened, len(self.streams)))
         logger.warning("Could not open a stream again: %s", problem)
         return problem
