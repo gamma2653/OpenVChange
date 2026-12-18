@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -35,6 +35,22 @@ DEVICE_IDENTITY_ROLE = Qt.ItemDataRole.UserRole + 1
 DEVICE_CHANNELS_ROLE = Qt.ItemDataRole.UserRole + 2
 # The product of a virtual cable (`cables.virtual_cable()`), on the entries of cables only.
 DEVICE_CABLE_ROLE = Qt.ItemDataRole.UserRole + 3
+
+
+def cable_icon(color: QColor) -> QIcon:
+    """The mark of a virtual cable: two plugs joined by a lead, in this colour."""
+    pixmap = QPixmap(16, 16)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(color, 1.5))
+    painter.drawLine(QPointF(5, 8), QPointF(11, 8))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawRect(QRectF(1, 5, 4, 6))
+    painter.drawRect(QRectF(11, 5, 4, 6))
+    painter.end()
+    return QIcon(pixmap)
 
 
 class DevicePicker:
@@ -103,19 +119,7 @@ class DevicePicker:
 
     def cable_icon(self) -> QIcon:
         """The mark of a virtual cable in the list: two plugs joined by a lead, in the colour of the text."""
-        pixmap = QPixmap(16, 16)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        color = self.device.palette().color(QPalette.ColorRole.Text)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(color, 1.5))
-        painter.drawLine(QPointF(5, 8), QPointF(11, 8))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawRect(QRectF(1, 5, 4, 6))
-        painter.drawRect(QRectF(11, 5, 4, 6))
-        painter.end()
-        return QIcon(pixmap)
+        return cable_icon(self.device.palette().color(QPalette.ColorRole.Text))
 
     def fill_channels(self) -> None:
         """List the channels of the selected device, keeping the current one if it has it."""
@@ -240,6 +244,13 @@ class RoutePanel(QWidget):
         device_layout.addRow("Input Device:", self.input.row)
         device_layout.addRow("Output Device:", self.output.row)
         device_layout.addRow("", device_options)
+        # No virtual cable is listed, or the cable this route was set to is gone: what to do.
+        # The window says what (show_cable_hint()); hidden while there is nothing to say.
+        self.cable_hint = QLabel()
+        self.cable_hint.setWordWrap(True)
+        self.cable_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.cable_hint.hide()
+        device_layout.addRow(self.cable_hint)
 
         device_group.setLayout(device_layout)
         main_layout.addWidget(device_group)
@@ -722,6 +733,11 @@ class RoutePanel(QWidget):
             if gone is not None:
                 lost.append((side, gone, picker.device.currentText()))
         return lost
+
+    def show_cable_hint(self, text: str) -> None:
+        """Say under the device lists what to do about virtual cables, or nothing for ""."""
+        self.cable_hint.setText(text)
+        self.cable_hint.setVisible(bool(text))
 
     def apply_devices(self) -> bool:
         """Tell the route which devices and channels are chosen. False if one is missing."""

@@ -14,6 +14,7 @@ VB-Audio cable is also recognised by the start of its name.
 from __future__ import annotations
 
 import re
+import sys
 
 # The first pattern that matches a device name gives its product. A particular product
 # comes before the family that includes it.
@@ -60,3 +61,39 @@ def tooltip(product: str, lists_inputs: bool) -> str:
         f"A virtual cable ({product}). What a route plays into it comes out of the other end of "
         "the cable, where another application can take it as its microphone."
     )
+
+
+def get_one() -> str:
+    """How to get a virtual cable on this system: the end of a sentence, without its full stop."""
+    platform = sys.platform
+    if platform == "win32":
+        return (
+            "install one, such as VB-Audio Virtual Cable (free, from https://vb-audio.com/Cable/), "
+            "restart the computer, and press Refresh"
+        )
+    if platform == "darwin":
+        return "install one, such as BlackHole (free, from https://existential.audio/blackhole/), and press Refresh"
+    if platform.startswith("linux"):
+        return "load the ALSA loopback card (sudo modprobe snd-aloop) and press Refresh"
+    return "install one for this system and press Refresh"
+
+
+def none_found() -> str:
+    """What to say while devices are listed but none of them is a virtual cable."""
+    return (
+        "No virtual cable was found. To send a route to another application, or to route an application "
+        f"through OpenVChange, {get_one()}. See Virtual cables in the README."
+    )
+
+
+def bring_back(product: str) -> str:
+    """How to bring back a virtual cable that is not listed any more: a sentence, without its full stop."""
+    if product == "ALSA Loopback":
+        return (
+            "The loopback card is gone after a restart unless the system loads it at boot: load it again "
+            "(sudo modprobe snd-aloop) and press Refresh, or choose another device"
+        )
+    if product == "PulseAudio or PipeWire null sink":
+        return "Create the null sink again under the same name and press Refresh, or choose another device"
+    again = "install it again, restart the computer" if sys.platform == "win32" else "install it again"
+    return f"If its driver was removed, {again} and press Refresh, or choose another device"

@@ -52,6 +52,7 @@ A soft clipper at the end keeps the output from exceeding full scale however the
 - **Volume**, beside **Mute**, sets how loud a route plays, from 0 to 100 %. It acts after the effects, and also while **Enable Effects** is off, and leaves the other routes as they are. It can be changed at any time, also while audio is running; a change is faded in over one buffer, so it does not click. It is remembered between launches and saved in scenes. Like Mute, it is not part of a preset: choosing a preset or **Reset to Defaults** leaves it alone, and **Add Route** starts the new route at 100 %. The **Gain** of the effects is still the way to make a route louder
 - **Mute**, under the meters of a route, silences that route alone. Nothing of it is played, while its input meter still shows what comes in and the other routes play on. Its effects keep running, so unmuting picks up at once. The tab of a muted route says *(muted)*. Mute can be switched at any time, also while audio is running, and is remembered between launches. It is not part of a preset
 - **Restart Route**, beside it, starts one route again while audio runs, without stopping the others: its devices are opened again, its effects start clean, its dropouts count from zero, and a buffer size or number of pitch voices that a preset or **Reset to Defaults** gave it while audio ran takes effect (the two controls themselves are locked while audio runs). One stream carries every route on a device, so another route on the same input or output pauses for a moment too, and the status line names it. If a device cannot be opened again (another program holds it, or it is gone), the routes on it wait for it while the others play on, as for a device that stops responding (see [Devices](#devices)). **Restart Route** also starts a route that stopped after an error or that waits for a device
+- **Routes > Overview...** shows every route at a glance, grouped by input. Each input, such as a microphone or the end of a virtual cable an application plays into, is listed with the routes that take it, the output each one goes to (and the channel, where one is picked), and the state of each route: *running*, *stopped*, or *waiting for a device*, and whether it is *muted*, turned down (*volume 40 %*) or has its *effects off*. Virtual cables carry the plug icon there too. A device that is not plugged in now is marked *(not listed)*. The overview keeps up while it is open, also while audio runs. Double-click a route to show its tab
 
 ### Scenes
 
@@ -112,6 +113,11 @@ These are marked in the device lists. A cable that is not in this list, or that 
 | Linux | The ALSA loopback card (`snd-aloop`), and PulseAudio or PipeWire null sinks where they are listed |
 
 Cables are recognised by the names their drivers give their devices, since no driver says that a device is virtual.
+
+### When no cable is found
+
+- If devices are listed but none of them is a virtual cable, the **Main** tab of every route says so under the device lists, and says how to get one on your system: VB-Audio Virtual Cable on Windows (restart after installing it), BlackHole on macOS, the ALSA loopback card on Linux. The same note is at the foot of **Routes > Overview**. If a cable is listed only under an audio system that is hidden (MME, say), the note tells you to tick **Show all devices** instead
+- If the cable a route was set to is not listed now (at launch, after **Refresh**, from a scene, or while audio waits for it), that route's tab and the overview name it and say how to bring it back: install it again (and restart, on Windows), or choose another device. On Linux the loopback card is gone after a restart unless the system loads it at boot: `sudo modprobe snd-aloop` loads it again. The status line still says which device was not found, as for any device
 
 ### Windows: a changed voice into another application
 

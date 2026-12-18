@@ -340,11 +340,11 @@ def save_scene(window, monkeypatch, name):
 
 
 def scenes_menu(window):
-    """The Scenes menu, checked to be the menu bar's only menu.
+    """The Scenes menu, checked to be the menu bar's first menu, before Routes.
 
     Taken from the window, not through QAction.menu(), which gave back a QMenu already deleted.
     """
-    assert [action.text() for action in window.menuBar().actions()] == ["&Scenes"]
+    assert [action.text() for action in window.menuBar().actions()] == ["&Scenes", "&Routes"]
     assert window.scenes_menu.menuAction() in window.menuBar().actions()
     return window.scenes_menu
 

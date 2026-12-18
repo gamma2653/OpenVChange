@@ -34,6 +34,7 @@ from openvchange.audio import AudioProcessor, AudioStartError, DeviceScanError, 
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.devicewatch import DeviceWatcher
 from openvchange.hotkey import HotkeyError
+from openvchange.overview import End, Group, RouteRow, RoutesOverview
 from openvchange.route_panel import DEVICE_IDENTITY_ROLE, RoutePanel
 from openvchange.widgets import PresetList, StatusLine
 
@@ -70,6 +71,20 @@ def clean_route_name(text):
 def sentence(text):
     """Text with its first letter capitalised, to begin a sentence."""
     return text[:1].upper() + text[1:]
+
+
+def cable_of(identity):
+    """The product of the virtual cable a device is, from its identity ("<host API>: <name>"), or None."""
+    if not isinstance(identity, str):
+        return None
+    _host_api, separator, name = identity.partition(": ")
+    return cables.virtual_cable(name if separator else identity)
+
+
+def overview_end(end):
+    """An end of a route as route_ends() gives it, for the overview."""
+    identity, channel, name, listed = end
+    return End(name, channel, cable_of(identity), listed)
 
 
 class MainWindow(QMainWindow):
@@ -152,6 +167,12 @@ class MainWindow(QMainWindow):
         self.scene_entries = []
         self.reported_scene_skipped = []
         self.last_scene_name = ""
+        # What the device lists hold that the cable hints need (note_cables()): whether any
+        # device is listed, whether one of them is a virtual cable, and the name of a cable
+        # listed only under a host API that the device filter hides.
+        self.devices_listed = False
+        self.cable_listed = False
+        self.cable_hidden = None
 
         self.init_ui()
         self.log_devices()
@@ -185,6 +206,12 @@ class MainWindow(QMainWindow):
         self.rename_scene_menu = self.scenes_menu.addMenu("&Rename Scene")
         self.delete_scene_menu = self.scenes_menu.addMenu("&Delete Scene")
         self.scenes_menu.aboutToShow.connect(self.refresh_scene_menus)
+
+        # Every route at a glance: which input goes to which outputs, and in what state.
+        self.routes_menu = self.menuBar().addMenu("&Routes")
+        self.routes_menu.addAction("&Overview...").triggered.connect(self.show_overview)
+        self.overview = RoutesOverview(self)
+        self.overview.route_chosen.connect(self.show_route)
 
         # A tab per route, each with tabs of its own
         self.tabs = QTabWidget()
@@ -279,9 +306,17 @@ class MainWindow(QMainWindow):
         panel.open_log_requested.connect(self.on_open_log_folder)
         panel.muted_changed.connect(self.on_route_muted)
         panel.restart_requested.connect(self.on_restart_requested)
+        # The overview and the cable hint follow what the tab shows.
+        for picker in (panel.input, panel.output):
+            picker.device.currentIndexChanged.connect(self.on_route_changed)
+            picker.channel.currentIndexChanged.connect(self.on_route_changed)
+        panel.volume_slider.valueChanged.connect(self.on_route_changed)
+        panel.effects_checkbox.toggled.connect(self.on_route_changed)
         panel.show_log(self.log_path, self.log_problem)
         panel.shortcut_owner = self.shortcut_owner_for(panel)
-        panel.populate_devices(self.devices(), self.show_all_devices)
+        devices = self.devices()
+        self.note_cables(devices)
+        panel.populate_devices(devices, self.show_all_devices)
         panel.route_name = ""  # none: the route is known by its number
         self.routes.append(panel)
         self.tabs.addTab(panel, "")
@@ -339,6 +374,7 @@ class MainWindow(QMainWindow):
                 if button is not None:
                     button.setVisible(len(self.routes) > 1)
                     button.setEnabled(not self.audio_active())
+        self.update_route_views()
 
     def route_title(self, index):
         """What the tab of a route says: its name, or its number."""
@@ -379,6 +415,146 @@ class MainWindow(QMainWindow):
     def on_route_muted(self, muted):
         """A route was muted or unmuted: its tab says so."""
         self.name_routes()
+
+    # --- the overview and the cable hints ----------------------------------------------
+
+    def on_route_changed(self, _value=None):
+        """A device, channel or volume of a route changed, or its effects were switched."""
+        self.update_route_views()
+
+    def update_route_views(self):
+        """Bring the cable hint of every tab, and the overview while it is open, up to date."""
+        for index, panel in enumerate(self.routes):
+            panel.show_cable_hint(self.cable_hint(index))
+        if self.overview.isVisible():
+            self.overview.show_routes(self.route_groups(), self.overview_note())
+
+    def show_overview(self):
+        """Open the overview of the routes, or bring it to the front."""
+        self.overview.show_routes(self.route_groups(), self.overview_note())
+        self.overview.show()
+        self.overview.raise_()
+        self.overview.activateWindow()
+
+    def show_route(self, index):
+        """Show the tab of a route that was chosen in the overview."""
+        if 0 <= index < len(self.routes):
+            self.tabs.setCurrentIndex(index)
+            self.raise_()
+            self.activateWindow()
+
+    def route_ends(self, index):
+        """Each end of a route as the user chose it: {"input": (identity, channel, name, listed), ...}.
+
+        While a lost device is waited for, or after one went away (`stand_ins`), a list may
+        show another device in its place: the device the user chose is the one given, by
+        the name its list showed for it. `listed` says whether its list holds it now.
+        """
+        panel = self.routes[index]
+        ends = {}
+        for side, picker in (("input", panel.input), ("output", panel.output)):
+            stand_in = self.stand_ins.get(picker)
+            if self.reconnect_timer.isActive():
+                identity, channel, name = self.reconnect_wanted[index][side]
+            elif stand_in is not None and stand_in[3] == picker.identity():
+                identity, channel, name = stand_in[:3]
+            else:
+                identity, channel, name = picker.identity(), picker.channel.currentData(), picker.device.currentText()
+            ends[side] = (identity, channel, name, identity is not None and picker.identity() == identity)
+        return ends
+
+    def route_states(self, index):
+        """What matters about a route now, as the overview says it: whether it plays, then how."""
+        panel = self.routes[index]
+        if self.reconnect_timer.isActive():
+            states = [f"waiting for its devices ({self.wait_cause})"]
+        elif panel in self.waiting:
+            states = [f"waiting for a device ({self.waiting[panel]})"]
+        elif self.audio_processor.running:
+            states = ["stopped (Restart Route starts it)" if panel.route.down else "running"]
+        else:
+            states = ["stopped"]
+        if panel.mute_checkbox.isChecked():
+            states.append("muted")
+        volume = panel.volume_slider.value()
+        if volume != settings.FULL_VOLUME:
+            states.append(f"volume {volume} %")
+        if not panel.effects_checkbox.isChecked():
+            states.append("effects off")
+        return states
+
+    def route_groups(self):
+        """The routes by input, for the overview: a Group per input device and channel, in the order of the tabs."""
+        groups = {}
+        for index in range(len(self.routes)):
+            ends = self.route_ends(index)
+            key = ends["input"][:2]
+            if key not in groups:
+                groups[key] = Group(overview_end(ends["input"]), [])
+            row = RouteRow(index, self.route_title(index), overview_end(ends["output"]), self.route_states(index))
+            groups[key].routes.append(row)
+        return list(groups.values())
+
+    def note_cables(self, devices):
+        """Remember what the lists hold that the cable hints need. Only while no stream is open."""
+        self.devices_listed = bool(devices)
+        self.cable_listed = any(cables.virtual_cable(device.name) is not None for device in devices)
+        self.cable_hidden = None
+        if devices and not self.cable_listed and not self.show_all_devices:
+            for device in self.audio_processor.list_devices(all_host_apis=True):
+                if cables.virtual_cable(device.name) is not None:
+                    self.cable_hidden = device.name
+                    break
+
+    def gone_cable(self, index):
+        """The first end of a route that is a virtual cable not listed now: (side, name, product), or None.
+
+        Nothing is gone while PortAudio could not look for devices: nothing is listed then.
+        """
+        if self.scan_problem is not None:
+            return None
+        for side, (identity, _channel, name, listed) in self.route_ends(index).items():
+            product = cable_of(identity)
+            if product is not None and not listed:
+                return side, name, product
+        return None
+
+    def no_cable_note(self):
+        """What to say while devices are listed but none is a virtual cable, or ""."""
+        if self.scan_problem is not None or not self.devices_listed or self.cable_listed:
+            return ""
+        if self.cable_hidden is not None:
+            return f'No virtual cable is listed, but "{self.cable_hidden}" is one: tick Show all devices to list it.'
+        return cables.none_found()
+
+    def cable_hint(self, index):
+        """What the tab of a route says about virtual cables: its own cable if it is gone, else whether there is none."""
+        gone = self.gone_cable(index)
+        if gone is None:
+            return self.no_cable_note()
+        side, name, product = gone
+        return (
+            f'The {side} device of this route, "{name}", is a virtual cable ({product}) that is not listed now. '
+            f"{cables.bring_back(product)}."
+        )
+
+    def overview_note(self):
+        """What the overview says below the routes: why no device is listed, each cable that is gone, or that there is none."""
+        if self.scan_problem is not None:
+            return f"{self.no_devices_listed()}."
+        notes = []
+        for index in range(len(self.routes)):
+            gone = self.gone_cable(index)
+            if gone is not None:
+                side, name, product = gone
+                notes.append(
+                    f'The {side} device of {self.route_label(index)}, "{name}", is a virtual cable ({product}) '
+                    f"that is not listed now. {cables.bring_back(product)}."
+                )
+        no_cable = self.no_cable_note()
+        if no_cable:
+            notes.append(no_cable)
+        return "\n".join(notes)
 
     def shortcut_owner_for(self, panel):
         """What a panel calls to learn which other route uses a shortcut.
@@ -456,6 +632,7 @@ class MainWindow(QMainWindow):
         in its place. Returns a note for each of those, for the status line.
         """
         devices = self.devices()
+        self.note_cables(devices)
         several = len(self.routes) > 1
         notes = []
         for index, panel in enumerate(self.routes):
@@ -463,6 +640,7 @@ class MainWindow(QMainWindow):
             for side, gone, now in panel.populate_devices(devices, self.show_all_devices):
                 instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
                 notes.append(f'the {side} device{of_route}, "{gone}", is not listed any more: {instead}')
+        self.update_route_views()
         return notes
 
     def set_show_all_devices(self, checked):
@@ -598,6 +776,7 @@ class MainWindow(QMainWindow):
             else:
                 # Still away. What stands in for it may have changed too.
                 self.stand_ins[picker] = (*chosen[:3], picker.identity())
+        self.update_route_views()
         return problem + notes
 
     def on_devices_changed(self):
@@ -1021,6 +1200,7 @@ class MainWindow(QMainWindow):
                 self.stand_ins[picker] = (identity, channel, label, picker.identity())
         self.tabs.setCurrentIndex(0)
         self.show_matching_builtin_preset()
+        self.update_route_views()
         return missing
 
     def on_rename_scene(self, name):
@@ -1432,6 +1612,7 @@ class MainWindow(QMainWindow):
                 now = picker.device.currentText()
                 instead = f'"{now}" is selected in its place' if now else f"no other {side} device was found"
                 notes.append(f'the {side} device{of_route}, "{shown}", is not back: {instead}')
+        self.update_route_views()
         return missing, notes
 
     def set_locked(self, locked):
@@ -1601,17 +1782,7 @@ class MainWindow(QMainWindow):
         While a lost device is waited for, or after one went away (`stand_ins`), a list may
         show another device in its place: the device the user chose is the one given.
         """
-        if self.reconnect_timer.isActive():
-            return {side: wanted[:2] for side, wanted in self.reconnect_wanted[index].items()}
-        panel = self.routes[index]
-        chosen = {}
-        for side, picker in (("input", panel.input), ("output", panel.output)):
-            stand_in = self.stand_ins.get(picker)
-            if stand_in is not None and stand_in[3] == picker.identity():
-                chosen[side] = stand_in[:2]
-            else:
-                chosen[side] = (picker.identity(), picker.channel.currentData())
-        return chosen
+        return {side: end[:2] for side, end in self.route_ends(index).items()}
 
     def save_settings(self):
         """Remember the routes and their settings for the next session.
@@ -1687,6 +1858,7 @@ class MainWindow(QMainWindow):
         self.reconnect_timer.stop()
         self.resume_timer.stop()
         self.device_watch.close()
+        self.overview.close()
         for panel in self.routes:
             panel.close_shortcut()
         self.audio_processor.shut_down()

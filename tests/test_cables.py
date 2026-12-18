@@ -1,6 +1,7 @@
 """Virtual cables: recognised by the names of their devices, and marked in the device lists and the log."""
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
@@ -131,3 +132,36 @@ def test_the_log_names_the_cables_among_the_devices_found(qapp, caplog):
     assert "CABLE Input (VB-Audio Virtual Cable) (0 in, 2 out, virtual cable: VB-Audio Virtual Cable)" in found[0]
     assert "Speakers (Realtek) (0 in, 2 out);" in found[0]
     window.close()
+
+
+@pytest.mark.parametrize(
+    ("platform", "words"),
+    [
+        ("win32", "VB-Audio Virtual Cable (free, from https://vb-audio.com/Cable/), restart the computer"),
+        ("darwin", "BlackHole (free, from https://existential.audio/blackhole/)"),
+        ("linux", "sudo modprobe snd-aloop"),
+        ("freebsd14", "install one for this system"),
+    ],
+)
+def test_the_hint_says_how_to_get_a_cable_on_each_system(monkeypatch, platform, words):
+    monkeypatch.setattr(cables, "sys", SimpleNamespace(platform=platform))
+
+    hint = cables.none_found()
+
+    assert hint.startswith("No virtual cable was found. To send a route to another application")
+    assert words in hint
+    assert hint.endswith("and press Refresh. See Virtual cables in the README.")
+
+
+def test_a_cable_that_is_gone_is_brought_back_as_its_system_needs(monkeypatch):
+    monkeypatch.setattr(cables, "sys", SimpleNamespace(platform="win32"))
+    assert "install it again, restart the computer and press Refresh" in cables.bring_back(VB_CABLE)
+
+    monkeypatch.setattr(cables, "sys", SimpleNamespace(platform="darwin"))
+    assert cables.bring_back("BlackHole") == (
+        "If its driver was removed, install it again and press Refresh, or choose another device"
+    )
+
+    monkeypatch.setattr(cables, "sys", SimpleNamespace(platform="linux"))
+    assert "sudo modprobe snd-aloop" in cables.bring_back("ALSA Loopback")
+    assert "null sink again" in cables.bring_back("PulseAudio or PipeWire null sink")
