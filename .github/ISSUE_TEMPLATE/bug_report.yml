@@ -1,0 +1,81 @@
+name: Bug report
+description: Something in OpenVChange does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. The version, your system and the log are what help most.
+        OpenVChange is built and tested on Windows. macOS and Linux are untested, so reports from them are welcome.
+  - type: input
+    id: version
+    attributes:
+      label: OpenVChange version
+      description: Shown at the foot of **Advanced Settings**, such as `OpenVChange 0.3.0`.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: run-as
+    attributes:
+      label: How you run it
+      options:
+        - The Windows executable from the Releases page
+        - From source (poetry run openvchange)
+        - An executable I built myself
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: System version
+      description: Such as `Windows 11 24H2`, `macOS 15.2` or `Ubuntu 24.04`.
+      placeholder: Windows 11 24H2
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices and routes
+      description: The input and output device of each route, as the lists show them, and whether **Show all devices** is on. Mention virtual cables or routing software (such as VB-Audio Virtual Cable or Matrix).
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Choose the preset ...
+        2. Press Start
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Include what the status line said, if anything. Hover over it to read a message that does not fit.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The part of `openvchange.log` around the problem. **Open Log Folder**, at the foot of **Advanced Settings**, opens its folder: `%APPDATA%\OpenVChange` on Windows, `~/Library/Application Support/OpenVChange` on macOS, `~/.config/OpenVChange` on Linux (or `$XDG_CONFIG_HOME/OpenVChange`).
+        Read it before you paste it: it names your devices, your routes and your preset files.
+      render: text
