@@ -244,13 +244,22 @@ def speech_like(total: int, sizes: list[int], dtype: type = np.float32):
 
 
 def assert_close_audio(out: np.ndarray, expected: np.ndarray) -> None:
-    """Equal to within a couple of steps of the array's own precision.
+    """Equal to within rounding: two steps of single precision, or 1e-10 of the value in double.
 
     The logarithms and powers are evaluated on whole buffers here and on single samples
-    in the reference, and the maths library may round those differently.
+    in the reference, and the maths library may round those differently. How differently
+    depends on the machine: NumPy may evaluate whole buffers with SIMD code chosen for the
+    processor (on some x86-64 Linux machines, Intel's SVML), and a single value with the
+    C library. In single precision, which is what the engine runs in, that stays within two
+    steps. In double precision it has reached about 2000 steps (4e-13 of the value) on
+    the Linux runners of CI, so double precision is held to 1e-10 of the value: 200 dB
+    below the signal, and still far tighter than two steps of single precision.
     """
     assert out.dtype == expected.dtype
-    np.testing.assert_array_max_ulp(out, expected, maxulp=2)
+    if out.dtype == np.float32:
+        np.testing.assert_array_max_ulp(out, expected, maxulp=2)
+    else:
+        np.testing.assert_allclose(out, expected, rtol=1e-10, atol=0)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])

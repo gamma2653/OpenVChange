@@ -234,7 +234,8 @@ def library_name(text: str) -> str:
     """The name a preset of the library gets for `text`, without leading or trailing spaces.
 
     Raises PresetError if it cannot be the name of a file on Windows, or is the name of a
-    built-in preset or Custom, which the list could then not tell apart from it.
+    built-in preset or Custom, which the list could then not tell apart from it. The rules
+    are the same on every system, so that a preset file made on one can be copied to another.
     """
     name = text.strip()
     if not name:

@@ -3,9 +3,11 @@
 import ctypes
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
+from openvchange import devicewatch
 from openvchange.devicewatch import DBT_DEVNODES_CHANGED, WM_DEVICECHANGE, DeviceWatcher
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
@@ -63,6 +65,22 @@ def test_nothing_is_reported_after_close(qapp, watcher):
     wait(qapp)
 
     assert heard == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_elsewhere_nothing_listens_but_a_change_noticed_is_reported(qapp, monkeypatch, platform):
+    monkeypatch.setattr(devicewatch, "sys", SimpleNamespace(platform=platform))
+    w = DeviceWatcher()
+    w.settle.setInterval(1)
+    heard = []
+    w.changed.connect(lambda: heard.append(True))
+    try:
+        assert w._listener is None
+        w.notice()
+        wait(qapp)
+        assert heard == [True]
+    finally:
+        w.close()
 
 
 @windows_only

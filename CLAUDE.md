@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 OpenVChange is a real-time voice changer and audio router for Windows, written in Python. It captures audio from one or more input devices, runs it along routes that each have a chain of effects of their own, and plays the results on one or more output devices. The GUI is PySide6. It is distributed as a single executable built with PyInstaller.
 
+It targets Windows, macOS and Linux. CI runs lint, the tests and the smoke check on all three, but only Windows has been used by hand with real audio, and only Windows has a build. The system-wide shortcut (`hotkey.py`) and the device watch (`devicewatch.py`) are Windows only; elsewhere they do nothing and the window says so.
+
 `CONTRIBUTING.md` holds the same rules for people: setup, the checks, the testing rules, the file formats that must not break, and changesets. When a rule here changes, change it there too.
 
 ## Commands
@@ -23,7 +25,8 @@ poetry run pyinstaller openvchange.spec
 # Check the build: its version details, and that it starts and shows its window
 poetry run python scripts/check_exe.py
 
-# Lint, test, and start and close the app without a display (all three run in CI on every pull request)
+# Lint, test, and start and close the app without a display (all three run in CI on every pull request,
+# on Windows, macOS and Linux)
 poetry run ruff check .
 poetry run pytest
 poetry run openvchange --smoke
@@ -43,9 +46,13 @@ npm run changeset
 
 Release builds and the Package workflow use Python 3.12. CI runs lint, the tests and the smoke check on 3.12 and on 3.10, the oldest version `pyproject.toml` allows, so code that needs a newer Python (`tomllib` unguarded, `except*`, `typing.Self`) fails there first. The locked NumPy (1.26) has no wheels for Python 3.13, so there it is compiled from source, which takes six minutes on the GitHub runners. Moving to Python 3.13 there means upgrading to NumPy 2 first.
 
+The CI test job is a matrix of system and Python. The Windows legs keep the names `Lint and test (Python X)`; the macOS and Linux legs add the runner to the name. PyAudio has wheels only for Windows, so on macOS (`brew install portaudio`, with `CFLAGS`/`LDFLAGS` pointing at Homebrew's prefix) and Linux (`portaudio19-dev`, after `apt-get update`) it is built from the locked sdist. Linux also installs the libraries Qt's GUI loads on the offscreen platform (EGL, OpenGL, xkbcommon, fontconfig, D-Bus).
+
 ## Testing
 
 - Tests live in `tests/` and run headless; `tests/conftest.py` selects Qt's offscreen platform
+- They run on Windows, macOS and Linux. Skip a test elsewhere (`skipif(sys.platform != "win32")`) only when what it tests exists on Windows alone: a message Windows posts to the thread, `RegisterHotKey`, the exe's version details. Anything else must pass on all three. Code that differs by system reads `sys.platform` when it is called; its tests replace the module's own `sys` (`monkeypatch.setattr(settings, "sys", SimpleNamespace(platform="darwin"))`), so every system's branch is checked wherever the tests run, and never patch `sys.platform` itself
+- Messages write a shortcut in Qt's native text (`describe_shortcut()`), which macOS writes in symbols (⌥⌘1). Tests compare with `as_shown("Ctrl+Alt+1")`, never with the literal text
 - `pyaudio.PyAudio` is replaced by `tests/fakes.py` for every test, so nothing opens a real audio device. Never open a real stream from a test: it would route the microphone to the speakers
 - A fake stream is driven by hand: `feed()` pushes a buffer into a stream that captures, `pull()` asks an output stream for its next buffer. Routing through several streams is tested by calling them in turn (`tests/test_multiple_routes.py`)
 - Clock drift between devices is tested by simulation, on `routing.Link` alone (`tests/test_routing.py`). It has not been measured on real hardware
@@ -116,6 +123,8 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Owns the only `PyAudio` instance (`.pa`). PortAudio scans for devices once, when its first instance is created, and further instances share that scan. Creating a second instance therefore finds nothing new; `refresh_devices()` shuts PortAudio down and starts it again, which is only possible while no stream is open
 - PortAudio that cannot be started when the processor is made does not raise: `.pa` is None and `portaudio_problem` says why, so the window still opens. When PortAudio cannot be started again, `refresh_devices()` leaves `.pa` as None, sets `portaudio_problem`, and raises `DeviceScanError` with it (a message for the status line); a refresh that works clears it. Until a later refresh works, `list_devices()` lists nothing and `start()` raises `AudioStartError`. `list_devices()` never raises: it lists nothing when the devices cannot be counted, and leaves out a device PortAudio cannot describe, logging either
 - Device indexes change on every refresh. Identify a device by `Device.identity` (name and host API) whenever it has to be found again
+- `list_devices()` lists only the WASAPI devices unless asked for all, where there is WASAPI (Windows). Elsewhere (Core Audio, ALSA, JACK) it lists every device
+- A start refused for devices with no rate in common names where the system sets rates (`sound_settings()`: the Windows sound settings, Audio MIDI Setup, or the sound settings of the system)
 
 **`openvchange/routing.py`** - Between devices
 - `Link`: a queue from the audio thread of one device to that of another. Devices do not share a clock, so it makes up for the drift by handing out one sample more or fewer per read while its usual fill is off, and returns exactly what was written the rest of the time. See its docstring before changing the thresholds: they are sized in bursts, not buffers, because devices deliver in periods of about 10 ms whatever buffer size is asked for
@@ -197,7 +206,7 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - Tests take the lock twice in the test process for a second copy, and use another Python process (`tests/test_instance.py`) for a copy that runs and for one that crashed (`os._exit`, which leaves the file behind). A reused process number is tested with a lock file Qt wrote for the test process, copied where nobody holds it
 
 **`openvchange/resources.py`** and **`openvchange/assets/`** - Files that ship with the app
-- The icon is drawn by `scripts/make_icon.py`; the files in `assets/` are its output and are committed. A test fails if they no longer match the drawing
+- The icon is drawn by `scripts/make_icon.py`; the files in `assets/` are its output and are committed. A test fails if they no longer match the drawing. It compares premultiplied channels within `ICON_TOLERANCE` (3 levels), because Qt on macOS rounds some pixels of the same drawing differently from Qt on Windows
 - Look files up through `resources.py`, never relative to `__main__.py`: in the executable the entry script is not inside the package, so its folder is a different one
 - Anything added to `assets/` is packed into the executable by the spec
 

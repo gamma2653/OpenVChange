@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import SIGNAL
@@ -128,11 +129,38 @@ def test_default_path_is_per_user_and_named_after_the_app(monkeypatch, tmp_path)
     assert path.is_absolute()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows location")
+def on(monkeypatch, platform):
+    """Make settings.py see another system. Only its own `sys` is replaced, not the one of the tests."""
+    monkeypatch.setattr(settings, "sys", SimpleNamespace(platform=platform))
+
+
+def home_is(monkeypatch, folder):
+    monkeypatch.setattr(settings.Path, "home", classmethod(lambda cls: folder))
+
+
 def test_default_path_on_windows_is_under_appdata(monkeypatch, tmp_path):
     monkeypatch.undo()
+    on(monkeypatch, "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert settings.default_path() == tmp_path / "OpenVChange" / "settings.json"
+
+
+def test_default_path_on_macos_is_under_application_support(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    on(monkeypatch, "darwin")
+    home_is(monkeypatch, tmp_path)
+    assert settings.default_path() == tmp_path / "Library" / "Application Support" / "OpenVChange" / "settings.json"
+
+
+def test_default_path_on_linux_follows_xdg(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    on(monkeypatch, "linux")
+    home_is(monkeypatch, tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    assert settings.default_path() == tmp_path / "config" / "OpenVChange" / "settings.json"
+
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    assert settings.default_path() == tmp_path / ".config" / "OpenVChange" / "settings.json"
 
 
 # --- the window ----------------------------------------------------------------
