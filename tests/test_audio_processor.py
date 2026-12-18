@@ -576,7 +576,7 @@ def test_dropouts_are_not_counted_while_stopped_or_after_a_failure(qapp):
     assert p.dropouts(p.routes[0]) == 0
 
     p.running = True
-    p.fail(RuntimeError("filter blew up"))
+    p.fail(p.routes, RuntimeError("filter blew up"))
     p.pa.streams[0].feed(SILENT_BUFFER, status=pyaudio.paOutputUnderflow)
     assert p.dropouts(p.routes[0]) == 0
 

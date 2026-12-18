@@ -234,14 +234,17 @@ def test_a_saved_cable_that_is_gone_at_launch_is_named_until_it_is_back(qapp):
 
 def test_a_chosen_cable_that_is_removed_is_named_after_a_refresh(window):
     window.route.output.device.setCurrentIndex(1)
-    FakePyAudio.devices = without_cables()
+    FakePyAudio.devices = [*without_cables(), device("Headphones", WASAPI, inputs=0, outputs=2)]
 
     window.on_refresh_devices()
 
     assert window.route.output.device.currentText() == "Speakers (Realtek)"  # what stands in for it
     assert hint(window.route) == GONE
 
-    window.route.output.device.setCurrentIndex(0)  # the user takes the speakers: no cable is chosen now
+    # The user takes another device: no cable is chosen now. (Picking the stand-in itself
+    # changes nothing: while a list shows it, the device it stands in for is the choice.)
+    window.route.output.device.setCurrentIndex(1)
+    assert window.route.output.device.currentText() == "Headphones"
     assert hint(window.route) == cables.none_found()
 
 

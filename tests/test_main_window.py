@@ -961,7 +961,12 @@ def test_a_device_that_is_listed_but_cannot_be_opened_yet_is_tried_again(window)
 def test_routes_cannot_be_changed_while_waiting_for_a_device(window):
     window.add_route()
     window.on_start()
-    lose_device(window)
+    # The microphone, which both routes start from: with no route left running, the window
+    # waits for every device. (Losing one route's output would leave the other playing.)
+    processor = window.audio_processor
+    (microphone,) = [i for i, ends in enumerate(processor.stream_ends) if ends.input_device is not None]
+    processor.streams[microphone].started = False
+    window.watch_streams()
 
     window.rename_route(0, "Discord")  # names the tabs again
 
