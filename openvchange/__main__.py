@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openvchange import __version__, instance, logs, presets, resources, scenes, settings
+from openvchange import __version__, cables, instance, logs, presets, resources, scenes, settings
 from openvchange.audio import AudioProcessor, AudioStartError, DeviceScanError, describe
 from openvchange.builtin_presets import BUILT_IN, NEUTRAL, SESSION_DEFAULTS
 from openvchange.devicewatch import DeviceWatcher
@@ -420,10 +420,11 @@ class MainWindow(QMainWindow):
         """Write every device PortAudio found to the log, whatever the filter shows."""
         if not logger.isEnabledFor(logging.INFO):
             return
-        found = [
-            f"{device.identity} ({device.input_channels} in, {device.output_channels} out)"
-            for device in self.audio_processor.list_devices(all_host_apis=True)
-        ]
+        found = []
+        for device in self.audio_processor.list_devices(all_host_apis=True):
+            cable = cables.virtual_cable(device.name)
+            kind = f", virtual cable: {cable}" if cable is not None else ""
+            found.append(f"{device.identity} ({device.input_channels} in, {device.output_channels} out{kind})")
         logger.info("Devices found: %s", "; ".join(found) or "none")
 
     def populate_devices(self):
@@ -858,6 +859,7 @@ class MainWindow(QMainWindow):
                     output_channel=chosen["output"][1],
                     muted=panel.mute_checkbox.isChecked(),
                     preset={k: v for k, v in panel.get_preset().items() if k not in scenes.LEFT_OUT},
+                    volume=panel.volume_slider.value(),
                 )
             )
         return scenes.Scene(tuple(routes), self.show_all_devices)
@@ -973,6 +975,7 @@ class MainWindow(QMainWindow):
             panel.route_name = clean_route_name(route.name)
             panel.apply_preset({**defaults, **route.preset})  # checked by scenes.read()
             panel.mute_checkbox.setChecked(route.muted)
+            panel.volume_slider.setValue(route.volume)
         self.name_routes()
 
         missing = [f"no devices could be listed: {self.scan_problem}"] if self.scan_problem is not None else []
@@ -1406,6 +1409,7 @@ class MainWindow(QMainWindow):
             notes += [f"{label}: {note}" if several else note for note in route_notes]
             panel.apply_preset(values)
             panel.mute_checkbox.setChecked(route["muted"])  # true or false: settings.routes() checked it
+            panel.volume_slider.setValue(route["volume"])  # 0 to 100: checked there too
             for side, picker in (("input", panel.input), ("output", panel.output)):
                 identity, channel = route[f"{side}_device"], route[f"{side}_channel"]
                 if picker.restore(identity, channel):
@@ -1487,6 +1491,7 @@ class MainWindow(QMainWindow):
                     # One kept from the saved settings, which could not be used, is saved again.
                     "shortcut": self.shortcut_to_save(index),
                     "muted": panel.mute_checkbox.isChecked(),
+                    "volume": panel.volume_slider.value(),
                     "preset": panel.get_preset(),
                 }
             )

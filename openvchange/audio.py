@@ -132,6 +132,11 @@ class Route:
         # True sends silence on in place of the route's audio. The input is still metered,
         # and the effects still run, so that unmuting picks up at once.
         self.muted = False
+        # How loud the route plays after its effects, from 0.0 (silent) to 1.0 (as they leave
+        # it). Set from the GUI thread at any time. `applied_volume` is where the last buffer
+        # ended, so that a change is spread over the next one instead of clicking.
+        self.volume = 1.0
+        self.applied_volume = 1.0
         self.chunk_size = 1024  # frames per buffer. A device shared with another route gets the larger
 
         # Carries the audio from the input stream to the output stream, while the
@@ -149,6 +154,19 @@ class Route:
         self.input_peak = 0.0
         self.output_peak = 0.0
         self.output_peak_unclipped = 0.0
+
+    def scale(self, data: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        """`data` at the volume of the route. Called once per buffer, by the thread that runs the route.
+
+        A change of volume is spread over the buffer, from where the last one ended, so that
+        moving the slider does not click. At full volume `data` itself comes back.
+        """
+        start, end = self.applied_volume, self.volume
+        self.applied_volume = end
+        if start == end:
+            return data if end == 1.0 else (data * np.float32(end)).astype(np.float32)
+        steps = np.arange(1, len(data) + 1, dtype=np.float32) / np.float32(max(len(data), 1))
+        return (data * (start + (end - start) * steps)).astype(np.float32)
 
 
 class AudioProcessor(QObject):
@@ -401,7 +419,7 @@ class AudioProcessor(QObject):
     def run(self, route: Route, data: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
         """One buffer through the effects of a route.
 
-        A bypassed route gets `data` itself back, and a muted one silence.
+        A bypassed route at full volume gets `data` itself back, and a muted one silence.
         """
         input_peak = peak(data)
 
@@ -420,6 +438,9 @@ class AudioProcessor(QObject):
         if route.muted:
             self.measure(route, len(data), input_peak, 0.0, 0.0)
             return np.zeros(len(data), dtype=np.float32)
+        # The volume comes after the soft clipper, so it never pushes the route past full
+        # scale; the clip light still says whether the effects drove the clipper.
+        processed = route.scale(processed)
         self.measure(route, len(processed), input_peak, peak(processed), unclipped)
         return processed
 
@@ -601,6 +622,7 @@ class AudioProcessor(QObject):
                 route.effects.reset()
                 route.reset_meters()
                 route.dropouts = 0
+                route.applied_volume = route.volume  # the first buffer starts where the slider is
 
             if len(self.routes) == 1 and {*inputs.values(), *outputs.values()} == {1}:
                 (route,) = self.routes

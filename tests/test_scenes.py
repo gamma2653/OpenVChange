@@ -41,7 +41,7 @@ def two_routes():
     return Scene(
         (
             SceneRoute("Headphones", MIC, None, "Windows WASAPI: Speakers", 1, False, {"gain": 3, "pitch_voices": 6}),
-            SceneRoute("Discord", MIC, 0, CABLE, None, True, {"pitch": -40, "formant_preserve": True}),
+            SceneRoute("Discord", MIC, 0, CABLE, None, True, {"pitch": -40, "formant_preserve": True}, 40),
         ),
         show_all_devices=True,
     )
@@ -64,8 +64,10 @@ def test_a_scene_reads_back_as_it_was_written(tmp_path):
         "output_device": CABLE,
         "output_channel": None,
         "muted": True,
+        "volume": 40,
         "preset": {"pitch": -40, "formant_preserve": True},
     }
+    assert data["routes"][0]["volume"] == 100
     assert files(tmp_path) == ["Stream.json"]  # no .part left behind
 
 
@@ -146,6 +148,9 @@ ROUTE = {"input_device": MIC, "output_device": CABLE}
         ({"version": 1, "routes": [{"output_channel": -1}]}, 'the "output_channel" of route 1 is not a channel number'),
         ({"version": 1, "routes": [{"input_channel": True}]}, 'the "input_channel" of route 1 is not a channel number'),
         ({"version": 1, "routes": [{"muted": "yes"}]}, 'the "muted" of route 1 is not true or false'),
+        ({"version": 1, "routes": [{"volume": 101}]}, 'the "volume" of route 1 is not a whole number from 0 to 100'),
+        ({"version": 1, "routes": [ROUTE, {"volume": 0.5}]}, 'the "volume" of route 2 is not a whole number from 0 to 100'),
+        ({"version": 1, "routes": [{"volume": True}]}, 'the "volume" of route 1 is not a whole number from 0 to 100'),
         ({"version": 1, "routes": [{"preset": []}]}, 'the "preset" of route 1 is not a JSON object'),
         (
             {"version": 1, "routes": [ROUTE, {"preset": {"gain": "loud"}}]},
@@ -381,6 +386,7 @@ def test_a_scene_brings_back_every_route_as_it_was_saved(window, monkeypatch, fo
     second.pitch_voices_spin.setValue(6)
     second.effects_checkbox.setChecked(False)
     second.mute_checkbox.setChecked(True)
+    second.volume_slider.setValue(40)
 
     save_scene(window, monkeypatch, "Stream")
     assert window.status_label.text() == "Status: Scene saved: Stream"
@@ -391,11 +397,14 @@ def test_a_scene_brings_back_every_route_as_it_was_saved(window, monkeypatch, fo
     window.rename_route(0, "")
     window.routes[0].input.device.setCurrentIndex(0)
     window.routes[0].gain_slider.setValue(-3)
+    window.routes[0].volume_slider.setValue(70)
 
     window.load_scene("Stream")
 
     assert window.status_label.text() == "Status: Scene loaded: Stream"
     assert tab_titles(window) == ["Headphones", "Discord (muted)"]
+    assert [panel.volume_slider.value() for panel in window.routes] == [100, 40]
+    assert [route.volume for route in window.audio_processor.routes] == [1.0, 0.4]
     assert wiring(window) == [("Line In", "Speakers"), ("Microphone", "Matrix")]
     first, second = window.routes
     assert first.input.channel.currentText() == "Ch 2"

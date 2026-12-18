@@ -1,4 +1,4 @@
-"""Each route on its own: muting it, and restarting it while the other routes play on."""
+"""Each route on its own: muting it, turning it down, and restarting it while the other routes play on."""
 
 import json
 
@@ -134,6 +134,54 @@ def test_a_muted_route_adds_nothing_to_a_shared_output(qapp, devices):
     played = pump(p, {MIC_A: a, MIC_B: b})[SPEAKERS]
 
     assert np.allclose(played[BLOCK:], a[: len(played) - BLOCK], atol=2 / 32768)
+
+
+# --- volume, in the engine ----------------------------------------------------------
+
+
+def test_a_routes_volume_scales_what_it_plays(qapp, devices):
+    p = engine((MIC_A, SPEAKERS))
+    p.routes[0].effects_enabled = False
+    p.routes[0].volume = 0.5
+    p.start()
+    (stream,) = p.streams
+    sent = to_pcm(tone(300.0, 0.5)[:BLOCK])
+
+    out = np.frombuffer(stream.feed(sent.tobytes()), dtype=np.int16)
+
+    # Already at its volume when audio starts: nothing fades in.
+    assert np.allclose(from_pcm(out), from_pcm(sent) * 0.5, atol=1 / 32768)
+
+
+def test_a_change_of_volume_is_spread_over_one_buffer(qapp, devices):
+    p = engine((MIC_A, SPEAKERS))
+    p.routes[0].effects_enabled = False
+    p.start()
+    (stream,) = p.streams
+    steady = to_pcm(np.full(BLOCK, 0.5)).tobytes()
+    assert stream.feed(steady) == steady  # at full volume, untouched
+
+    p.routes[0].volume = 0.0
+    faded = from_pcm(np.frombuffer(stream.feed(steady), dtype=np.int16))
+
+    assert faded[0] > 0.49
+    assert faded[-1] == 0
+    assert np.all(np.diff(faded) <= 0)
+    assert stream.feed(steady) == bytes(2 * BLOCK)
+
+
+def test_turning_one_route_down_leaves_the_others_as_they_were(qapp, devices):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    for route in p.routes:
+        route.effects_enabled = False
+    p.routes[1].volume = 0.25
+    p.start()
+
+    played = pump(p, {MIC_A: tone(300.0)})
+
+    loud, quiet = rms(played[SPEAKERS][-8192:]), rms(played[CABLE][-8192:])
+    assert loud > 0.15
+    assert quiet == pytest.approx(loud * 0.25, rel=0.01)
 
 
 # --- restarting, in the engine ------------------------------------------------------
@@ -371,6 +419,59 @@ def test_a_mute_that_is_not_true_or_false_is_named_with_its_route(value):
     with pytest.raises(DamagedSettings) as refused:
         settings.routes({"routes": [{}, {"muted": value}]})
     assert str(refused.value) == 'the file is damaged: the "muted" of route 2 is not true or false'
+
+
+def test_the_volume_slider_sets_the_volume_of_its_route_alone(window):
+    window.add_route()
+
+    window.routes[1].volume_slider.setValue(40)
+
+    assert [route.volume for route in window.audio_processor.routes] == [1.0, 0.4]
+    assert window.routes[1].volume_label.text() == "40 %"
+    assert window.routes[0].volume_label.text() == "100 %"
+
+
+def test_volume_is_no_preset_setting_and_a_new_route_starts_at_full_volume(window):
+    window.route.volume_slider.setValue(30)
+    assert window.preset_combo.currentText() == "Neutral"  # not a change of the preset
+    assert "volume" not in window.route.get_preset()
+
+    window.add_route()
+
+    assert window.routes[1].volume_slider.value() == 100
+    window.tabs.setCurrentIndex(0)
+    window.on_reset_defaults()
+    assert window.routes[0].volume_slider.value() == 30
+
+
+def test_volume_is_remembered_between_launches(qapp, settings_path):
+    w = MainWindow()
+    w.add_route()
+    w.routes[1].volume_slider.setValue(25)
+    w.close()
+
+    saved = json.loads(settings_path.read_text())
+    assert [route["volume"] for route in saved["routes"]] == [100, 25]
+
+    w = MainWindow()
+
+    assert [panel.volume_slider.value() for panel in w.routes] == [100, 25]
+    assert [route.volume for route in w.audio_processor.routes] == [1.0, 0.25]
+    assert w.status_label.text() == "Status: Stopped"
+    w.close()
+
+
+def test_a_route_plays_at_full_volume_unless_the_file_says_otherwise():
+    found = settings.routes({"routes": [{}, {"volume": 0}, {"volume": 55}]})
+    assert [route["volume"] for route in found] == [100, 0, 55]
+    assert settings.routes({"input_device": "Windows WASAPI: Microphone"})[0]["volume"] == 100
+
+
+@pytest.mark.parametrize("value", [101, -1, 50.5, "loud", None, True])
+def test_a_volume_that_is_not_a_whole_number_from_0_to_100_is_named_with_its_route(value):
+    with pytest.raises(DamagedSettings) as refused:
+        settings.routes({"routes": [{}, {"volume": value}]})
+    assert str(refused.value) == 'the file is damaged: the "volume" of route 2 is not a whole number from 0 to 100'
 
 
 def test_restart_route_is_only_enabled_while_audio_runs(window):

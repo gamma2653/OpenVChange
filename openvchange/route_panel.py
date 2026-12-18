@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -23,15 +23,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openvchange import __version__, presets
+from openvchange import __version__, cables, presets
 from openvchange.audio import AudioProcessor, Device, Levels, Route
 from openvchange.hotkey import GlobalHotkey, HotkeyError
+from openvchange.settings import FULL_VOLUME
 from openvchange.widgets import LevelMeter, ShortcutEdit
 
 # Where each entry of a device list keeps the name and host API of its device, and how
 # many channels it has in the direction the list is for.
 DEVICE_IDENTITY_ROLE = Qt.ItemDataRole.UserRole + 1
 DEVICE_CHANNELS_ROLE = Qt.ItemDataRole.UserRole + 2
+# The product of a virtual cable (`cables.virtual_cable()`), on the entries of cables only.
+DEVICE_CABLE_ROLE = Qt.ItemDataRole.UserRole + 3
 
 
 class DevicePicker:
@@ -43,6 +46,7 @@ class DevicePicker:
         self.device = QComboBox()
         self.device.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.device.currentIndexChanged.connect(self.fill_channels)
+        self.device.currentIndexChanged.connect(self.describe_selected)
 
         self.channel = QComboBox()
         self.channel.setFixedWidth(64)
@@ -66,6 +70,7 @@ class DevicePicker:
         selected = self.identity()
         shown = self.device.currentText()
         gone = None
+        icon = None
         self.device.blockSignals(True)
         self.device.clear()
         for device in devices:
@@ -77,11 +82,40 @@ class DevicePicker:
             self.device.addItem(label, device.index)
             self.device.setItemData(self.device.count() - 1, device.identity, DEVICE_IDENTITY_ROLE)
             self.device.setItemData(self.device.count() - 1, channels, DEVICE_CHANNELS_ROLE)
+            cable = cables.virtual_cable(device.name)
+            if cable is not None:
+                # Marked beside the name, never in it: messages name a device as its list shows it.
+                icon = icon or self.cable_icon()
+                tip = cables.tooltip(cable, self.lists_inputs)
+                self.device.setItemData(self.device.count() - 1, cable, DEVICE_CABLE_ROLE)
+                self.device.setItemData(self.device.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+                self.device.setItemIcon(self.device.count() - 1, icon)
         if selected is not None and not self.select(selected):
             gone = shown
         self.device.blockSignals(False)
         self.fill_channels()
+        self.describe_selected()
         return gone
+
+    def describe_selected(self) -> None:
+        """Say on the list itself what the device it shows is, where that is a virtual cable."""
+        self.device.setToolTip(self.device.currentData(Qt.ItemDataRole.ToolTipRole) or "")
+
+    def cable_icon(self) -> QIcon:
+        """The mark of a virtual cable in the list: two plugs joined by a lead, in the colour of the text."""
+        pixmap = QPixmap(16, 16)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        color = self.device.palette().color(QPalette.ColorRole.Text)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(color, 1.5))
+        painter.drawLine(QPointF(5, 8), QPointF(11, 8))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawRect(QRectF(1, 5, 4, 6))
+        painter.drawRect(QRectF(11, 5, 4, 6))
+        painter.end()
+        return QIcon(pixmap)
 
     def fill_channels(self) -> None:
         """List the channels of the selected device, keeping the current one if it has it."""
@@ -392,9 +426,22 @@ class RoutePanel(QWidget):
         )
         self.restart_button.setEnabled(False)  # the window enables it while audio runs
         self.restart_button.clicked.connect(self.restart_requested)
+        # Not a preset setting, like Mute: presets and Reset to Defaults leave it alone.
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setRange(0, FULL_VOLUME)
+        self.volume_slider.setValue(FULL_VOLUME)
+        self.volume_slider.setToolTip(
+            "How loud this route plays, after its effects. The other routes play on as they are. "
+            "Not part of a preset."
+        )
+        self.volume_slider.valueChanged.connect(self.on_volume_changed)
+        self.volume_label = QLabel(f"{FULL_VOLUME} %")
+        self.volume_label.setMinimumWidth(50)
         route_row = QHBoxLayout()
         route_row.addWidget(self.mute_checkbox)
-        route_row.addStretch()
+        route_row.addWidget(QLabel("Volume:"))
+        route_row.addWidget(self.volume_slider, stretch=1)
+        route_row.addWidget(self.volume_label)
         route_row.addWidget(self.restart_button)
         meter_layout.addRow("", route_row)
         meter_group.setLayout(meter_layout)
@@ -704,6 +751,11 @@ class RoutePanel(QWidget):
         # The audio threads read it as it is; it can change at any time.
         self.route.muted = checked
         self.muted_changed.emit(checked)
+
+    def on_volume_changed(self, value):
+        # The audio thread reads it as it is and fades to it over one buffer.
+        self.route.volume = value / FULL_VOLUME
+        self.volume_label.setText(f"{value} %")
 
     def on_gain_changed(self, value):
         self.gain_label.setText(f"{value} dB")
