@@ -238,6 +238,8 @@ The tests run without a display and never open a real audio device, so they are 
 
 Lint, the tests and the smoke check run in CI on every pull request, on Windows, macOS and Linux, each on Python 3.10 (the oldest the project supports) and 3.12 (the one releases are built with). On macOS and Linux, CI first installs PortAudio to build PyAudio, and on Linux the libraries Qt loads even without a display. A few tests check what exists only on Windows (the messages Windows sends for a shortcut or a device change, the version details of the exe, and how `scripts/check_exe.py` starts the exe, gives it folders of its own and ends it) and are skipped elsewhere. Passing on macOS and Linux means the code runs and the window opens there without a display; it does not mean audio has been tried on them. The tests of the release scripts run too, on Ubuntu and Windows.
 
+Before you open a pull request or report a bug, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Releasing
 
 Versions and the changelog are managed with [Changesets](https://changesets.dev). This needs Node 22.11 or newer, used only for release tooling.

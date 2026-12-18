@@ -8,6 +8,8 @@ OpenVChange is a real-time voice changer and audio router for Windows, written i
 
 It targets Windows, macOS and Linux. CI runs lint, the tests and the smoke check on all three, but only Windows has been used by hand with real audio, and only Windows has a build. The system-wide shortcut (`hotkey.py`) and the device watch (`devicewatch.py`) are Windows only; elsewhere they do nothing and the window says so.
 
+`CONTRIBUTING.md` holds the same rules for people: setup, the checks, the testing rules, the file formats that must not break, and changesets. When a rule here changes, change it there too.
+
 ## Commands
 
 ```bash
