@@ -7,7 +7,7 @@ import pyaudio
 import pytest
 
 from openvchange import settings
-from openvchange.__main__ import MainWindow
+from openvchange.__main__ import RECONNECT_ATTEMPTS, MainWindow
 from openvchange.audio import AudioProcessor, AudioStartError
 from openvchange.settings import DamagedSettings
 from tests.fakes import WASAPI, FakeStream, device
@@ -281,35 +281,39 @@ def test_a_single_route_gets_its_one_stream_opened_again(qapp, devices):
     assert p.running
 
 
-def test_a_device_that_refuses_the_rate_on_a_restart_stops_every_stream_and_is_named(qapp, devices, fake_pyaudio):
+def test_a_device_that_refuses_the_rate_on_a_restart_stops_only_the_routes_on_it_and_is_named(qapp, devices):
     p = engine((MIC_A, SPEAKERS), (MIC_B, CABLE))
     p.start()
-    streams = list(p.streams)
+    mic_a, speakers, cable = capturing(p, MIC_A), playing(p, SPEAKERS), playing(p, CABLE)
     p.pa.get_device_info_by_index(CABLE)["unavailable"] = True  # another program took it
 
     with pytest.raises(AudioStartError, match="^Cable cannot be opened at 48000 Hz: Device unavailable$"):
         p.restart_route(p.routes[1])
 
-    assert not p.running
-    assert p.streams == [] and p.stream_ends == []
-    assert all(s.closed for s in streams)
-    assert all(route.link is None for route in p.routes)
+    assert p.running
+    assert [route.down for route in p.routes] == [False, True]
+    assert cable.closed
+    assert not any(s.kwargs["output"] and s.kwargs["output_device_index"] == CABLE for s in p.streams)
+    assert capturing(p, MIC_A) is mic_a and playing(p, SPEAKERS) is speakers
+    assert rms(pump(p, {MIC_A: tone(300.0)})[SPEAKERS][-8192:]) > 0.05
 
 
 @pytest.mark.parametrize("failure", ["open_error", "start_error"])
-def test_a_stream_that_fails_on_a_restart_stops_every_stream_with_portaudios_reason(
+def test_a_stream_that_fails_on_a_restart_is_closed_again_and_named_with_portaudios_reason(
     qapp, devices, fake_pyaudio, failure
 ):
     p = engine((MIC_A, SPEAKERS), (MIC_B, CABLE))
     p.start()
+    mic_a, speakers = capturing(p, MIC_A), playing(p, SPEAKERS)
     setattr(fake_pyaudio, failure, OSError(-9985, "Device unavailable"))
 
-    with pytest.raises(AudioStartError, match="^Device unavailable$"):
+    with pytest.raises(AudioStartError, match="^Cable: Device unavailable; Mic B: Device unavailable$"):
         p.restart_route(p.routes[1])
 
-    assert not p.running
-    assert p.streams == []
-    assert all(s.closed for s in p.pa.streams)
+    assert p.running
+    assert p.streams == [speakers, mic_a]
+    assert all(s.closed for s in p.pa.streams if s not in (speakers, mic_a))
+    assert [route.down for route in p.routes] == [False, True]
 
 
 def test_a_restart_that_fails_keeps_the_dropouts_the_route_had(qapp, devices):
@@ -553,3 +557,181 @@ def test_restart_does_nothing_while_audio_is_stopped(window):
 
     assert window.audio_processor.streams == []
     assert window.status_label.text() == "Status: Stopped"
+
+
+# --- one route stopping while the others play on ----------------------------------------
+
+# Where the default fake devices are: the microphone, and the cable route 2 plays into.
+USB_MIC, VB_CABLE = 2, 4
+CABLE_NAME = "CABLE Input (VB-Audio Virtual Cable)"
+
+
+def two_routes_running(window):
+    """Route 1 from the microphone to the speakers, and route 2 from it to the cable, running."""
+    window.add_route()
+    window.on_start()
+    assert len(window.audio_processor.streams) == 3
+
+
+def stream_of(window, side, device):
+    """The stream whose `side` ("input_device_index" or "output_device_index") is `device`."""
+    (stream,) = (s for s in window.audio_processor.streams if s.kwargs[side] == device)
+    return stream
+
+
+def lose_the_cable(window):
+    stream_of(window, "output_device_index", VB_CABLE).started = False  # unplugged
+    window.watch_streams()
+
+
+def broken(data):
+    raise RuntimeError("filter blew up")
+
+
+def test_a_device_that_stops_responding_stops_only_the_routes_on_it(window):
+    two_routes_running(window)
+    speakers = stream_of(window, "output_device_index", REALTEK)
+
+    lose_the_cable(window)
+
+    assert window.audio_processor.running
+    assert [panel.route.down for panel in window.routes] == [False, True]
+    assert speakers.started and not speakers.closed
+    assert window.status_label.text() == (
+        f"Status: {CABLE_NAME} stopped responding. Waiting to start route 2 again; the other routes play on"
+    )
+    assert tab_titles(window) == ["Route 1", "Route 2 (waiting)"]
+    assert window.resume_timer.isActive() and not window.reconnect_timer.isActive()
+    assert window.stop_button.isEnabled() and not window.start_button.isEnabled()
+    assert not window.routes[1].output.device.isEnabled()
+
+
+def test_a_waiting_route_starts_again_once_its_device_opens(window):
+    two_routes_running(window)
+    lose_the_cable(window)
+    info = window.audio_processor.pa.get_device_info_by_index(VB_CABLE)
+    info["unavailable"] = True  # not back yet
+
+    window.try_resume()
+
+    assert window.routes[1].route.down
+    assert window.resume_timer.isActive()
+    assert window.status_label.text() == (
+        f"Status: Waiting to start route 2 again ({CABLE_NAME} cannot be opened at 48000 Hz: Device unavailable); "
+        "the other routes play on"
+    )
+
+    info["unavailable"] = False
+    window.try_resume()
+
+    assert not window.routes[1].route.down
+    assert not window.resume_timer.isActive()
+    assert stream_of(window, "output_device_index", VB_CABLE).started
+    assert window.status_label.text() == f"Status: Route 2 is running again after {CABLE_NAME} stopped responding"
+    assert tab_titles(window) == ["Route 1", "Route 2"]
+
+
+def test_a_route_whose_device_does_not_come_back_in_time_stays_stopped_until_restarted(window):
+    two_routes_running(window)
+    lose_the_cable(window)
+    info = window.audio_processor.pa.get_device_info_by_index(VB_CABLE)
+    info["unavailable"] = True
+    window.resume_attempts = RECONNECT_ATTEMPTS - 1
+
+    window.try_resume()
+
+    assert not window.resume_timer.isActive()
+    assert window.audio_processor.running
+    assert tab_titles(window) == ["Route 1", "Route 2 (stopped)"]
+    assert window.status_label.text() == (
+        f"Status: Gave up waiting to start route 2 again after 60 seconds ({CABLE_NAME} cannot be opened at "
+        "48000 Hz: Device unavailable). The other routes play on; press Restart Route to try again, or Stop "
+        "and then Refresh to look for the devices anew"
+    )
+
+    info["unavailable"] = False
+    window.routes[1].restart_button.click()
+
+    assert not window.routes[1].route.down
+    assert window.status_label.text() == (
+        "Status: Restarted route 2 (route 1 shares a device with it and paused for a moment)"
+    )
+    assert tab_titles(window) == ["Route 1", "Route 2"]
+
+
+def test_a_device_change_tries_the_waiting_routes_at_once_without_counting(window):
+    two_routes_running(window)
+    lose_the_cable(window)
+
+    window.on_devices_changed()
+
+    assert not window.routes[1].route.down
+    assert window.resume_attempts == 0
+    assert window.devices_changed  # taken in at Stop, as any change while audio runs
+
+
+def test_stop_ends_the_wait_of_the_routes(window):
+    two_routes_running(window)
+    lose_the_cable(window)
+
+    window.on_stop()
+
+    assert not window.resume_timer.isActive()
+    assert window.waiting == {}
+    assert window.status_label.text() == "Status: Stopped"
+    assert tab_titles(window) == ["Route 1", "Route 2"]
+
+
+def test_a_route_whose_processing_fails_stops_while_the_others_play_on(window):
+    two_routes_running(window)
+    route = window.routes[1].route
+    route.effects.process = broken
+
+    stream_of(window, "input_device_index", USB_MIC).feed(bytes(2 * BLOCK))
+
+    assert window.audio_processor.running
+    assert route.down and not window.routes[0].route.down
+    assert window.status_label.text() == (
+        "Status: Route 2 stopped after an audio error: filter blew up. The other routes play on; "
+        "press Restart Route on its tab to start it again"
+    )
+    assert tab_titles(window) == ["Route 1", "Route 2 (stopped)"]
+    assert not window.resume_timer.isActive()
+
+    del route.effects.process  # the fault is gone
+    window.restart_route(1)
+
+    assert not route.down
+    assert tab_titles(window) == ["Route 1", "Route 2"]
+
+
+def test_when_no_route_is_left_playing_an_audio_error_stops_everything(window):
+    two_routes_running(window)
+    lose_the_cable(window)
+    window.routes[0].route.effects.process = broken
+
+    stream_of(window, "input_device_index", USB_MIC).feed(bytes(2 * BLOCK))
+
+    assert not window.audio_processor.running
+    assert not window.resume_timer.isActive()
+    assert window.status_label.text() == "Status: Stopped after an audio error: filter blew up"
+    assert window.start_button.isEnabled()
+    assert tab_titles(window) == ["Route 1", "Route 2"]
+
+
+def test_a_device_every_route_uses_stops_all_and_waits_for_every_device(window):
+    two_routes_running(window)
+
+    stream_of(window, "input_device_index", USB_MIC).started = False
+    window.watch_streams()
+
+    assert not window.audio_processor.running
+    assert window.reconnect_timer.isActive() and not window.resume_timer.isActive()
+    assert window.status_label.text() == (
+        "Status: Microphone (USB Audio) stopped responding. Trying to reconnect; press Stop to give up"
+    )
+
+    window.try_reconnect()
+
+    assert window.audio_processor.running
+    assert len(window.audio_processor.streams) == 3

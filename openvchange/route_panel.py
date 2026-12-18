@@ -422,7 +422,8 @@ class RoutePanel(QWidget):
             "Open the devices of this route again and start its effects afresh, while the other "
             "routes play on. A buffer size or number of pitch voices that a preset or Reset to "
             "Defaults set while audio ran takes effect. Another route on the same input or "
-            "output pauses for a moment too."
+            "output pauses for a moment too. It also starts a route that stopped after an error "
+            "or that waits for a device."
         )
         self.restart_button.setEnabled(False)  # the window enables it while audio runs
         self.restart_button.clicked.connect(self.restart_requested)

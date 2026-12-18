@@ -67,6 +67,11 @@ def clean_route_name(text):
     return " ".join(text.split())[:ROUTE_NAME_MAX].strip()
 
 
+def sentence(text):
+    """Text with its first letter capitalised, to begin a sentence."""
+    return text[:1].upper() + text[1:]
+
+
 class MainWindow(QMainWindow):
     """Main application window: a tab per route, and what applies to all of them."""
 
@@ -88,7 +93,7 @@ class MainWindow(QMainWindow):
 
         self.audio_processor = AudioProcessor()
         self.audio_processor.levels_changed.connect(self.update_level_meters)
-        self.audio_processor.error_occurred.connect(self.on_audio_error)
+        self.audio_processor.route_failed.connect(self.on_route_failed)
         self.audio_processor.stream_lost.connect(self.on_stream_lost)
 
         # A stream whose device goes away just stops, without an error. This looks for
@@ -105,6 +110,15 @@ class MainWindow(QMainWindow):
         self.reconnect_wanted = []  # per route, the device, channel and name on each side
         self.reconnect_notes = []  # why the last attempt could not start, every device being back
         self.wait_cause = ""  # what the wait is for, as messages say it: "<devices> stopped responding"
+
+        # While other routes play on: the panels of routes whose device stopped responding,
+        # each with what the wait is for. They are tried again every RECONNECT_MS, on the
+        # devices they had (try_resume()), RECONNECT_ATTEMPTS times.
+        self.resume_timer = QTimer(self)
+        self.resume_timer.setInterval(RECONNECT_MS)
+        self.resume_timer.timeout.connect(self.try_resume)
+        self.resume_attempts = 0
+        self.waiting = {}
 
         # Windows says when devices are plugged in or removed. While audio runs the lists
         # cannot be brought up to date, so that waits for Stop.
@@ -313,6 +327,10 @@ class MainWindow(QMainWindow):
             title = self.route_title(index)
             if panel.mute_checkbox.isChecked():
                 title += " (muted)"
+            if panel in self.waiting:
+                title += " (waiting)"
+            elif self.audio_processor.running and panel.route.down:
+                title += " (stopped)"
             # A single & would mark a keyboard shortcut on the tab, not show itself.
             self.tabs.setTabText(index, title.replace("&", "&&"))
             self.tabs.setTabToolTip(index, "Double-click to rename this route")
@@ -330,6 +348,10 @@ class MainWindow(QMainWindow):
         """How messages refer to a route: route \"Discord\", or route 2."""
         name = self.routes[index].route_name
         return f'route "{name}"' if name else f"route {index + 1}"
+
+    def route_labels(self, panels):
+        """Routes as messages name them, in the order of the tabs: route 2 and route \"Discord\"."""
+        return " and ".join(self.route_label(index) for index, panel in enumerate(self.routes) if panel in panels)
 
     def rename_route(self, index, name):
         """Give a route a name; an empty one gives it back its number."""
@@ -589,6 +611,9 @@ class MainWindow(QMainWindow):
             return
         if self.audio_processor.running:
             self.devices_changed = True  # PortAudio cannot look while a stream is open
+            if self.waiting:
+                self.resume_timer.start()  # the next attempt counts from this one
+                self.try_resume(counted=False)
             return
         notes = self.rescan_devices()
         if notes:
@@ -1079,6 +1104,8 @@ class MainWindow(QMainWindow):
         away is put back in their place any more.
         """
         self.stand_ins.clear()
+        self.resume_timer.stop()
+        self.waiting.clear()
         self.stream_watch.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
@@ -1131,6 +1158,8 @@ class MainWindow(QMainWindow):
         self.stream_watch.stop()
         self.reconnect_timer.stop()
         self.reconnect_notes = []
+        self.resume_timer.stop()
+        self.waiting.clear()
         self.audio_processor.stop()
 
         self.start_button.setEnabled(True)
@@ -1148,12 +1177,85 @@ class MainWindow(QMainWindow):
             panel.show_dropouts(self.audio_processor.dropouts(panel.route))
         self.audio_processor.check_streams()
 
-    def on_stream_lost(self, devices):
-        """A device stopped responding while audio ran: stop, and start again once it is back."""
-        self.wait_for_devices(
-            f"{devices} stopped responding",
-            f"Status: {devices} stopped responding. Trying to reconnect; press Stop to give up",
+    def on_stream_lost(self, devices, indexes):
+        """A device stopped responding while audio ran: the routes on it wait for it while the others play on.
+
+        When no route runs any more, every stream stops, and audio starts again once every
+        device is back (`wait_for_devices()`).
+        """
+        cause = f"{devices} stopped responding"
+        if self.audio_processor.failed:
+            self.wait_for_devices(cause, f"Status: {cause}. Trying to reconnect; press Stop to give up")
+            return
+        for index in indexes:
+            self.waiting[self.routes[index]] = cause
+            self.routes[index].reset_level_meters()
+        self.wait_for_routes()
+        self.status_label.setText(
+            f"Status: {cause}. Waiting to start {self.route_labels(self.waiting)} again; the other routes play on"
         )
+
+    def wait_for_routes(self):
+        """Try the routes in `waiting` again every RECONNECT_MS while the others play on, counting from now."""
+        self.resume_attempts = 0
+        self.resume_timer.start()
+        self.name_routes()
+
+    def try_resume(self, counted=True):
+        """Start the routes that wait for a device again, on the devices they had, while the others play on.
+
+        PortAudio cannot look for devices while a stream is open, so each device is tried
+        where it was (`AudioProcessor.resume()`); one that came back as another device is
+        found after Stop and Refresh. Gives up after RECONNECT_ATTEMPTS timed tries, and the
+        routes then stay stopped until Restart Route. A try made at once on a device change
+        does not count (`counted` False), as in try_reconnect().
+        """
+        processor = self.audio_processor
+        if self.closed or not processor.running or not self.waiting:
+            self.resume_timer.stop()
+            return
+        if counted:
+            self.resume_attempts += 1
+            logger.info(
+                "Trying the devices of the waiting routes again (attempt %d of %d)",
+                self.resume_attempts,
+                RECONNECT_ATTEMPTS,
+            )
+        else:
+            logger.info("Trying the devices of the waiting routes again after a device change")
+        panels = list(self.waiting)
+        running, problems = processor.resume([panel.route for panel in panels])
+        back = [panel for panel in panels if panel.route in running]
+        causes = []
+        for panel in back:
+            cause = self.waiting.pop(panel)
+            if cause not in causes:
+                causes.append(cause)
+            panel.show_dropouts(processor.dropouts(panel.route))
+        said = ""
+        if back:
+            verb = "is" if len(back) == 1 else "are"
+            said = f"{sentence(self.route_labels(back))} {verb} running again"
+        if not self.waiting:
+            self.resume_timer.stop()
+            self.name_routes()
+            self.status_label.setText(f"Status: {said} after {' and '.join(causes)}")
+            return
+
+        why = f" ({'; '.join(problems)})" if problems else ""
+        waiting = self.route_labels(self.waiting)
+        if self.resume_attempts >= RECONNECT_ATTEMPTS:
+            seconds = RECONNECT_ATTEMPTS * RECONNECT_MS // 1000
+            self.resume_timer.stop()
+            self.waiting.clear()
+            status = (
+                f"Gave up waiting to start {waiting} again after {seconds} seconds{why}. The other routes play on; "
+                "press Restart Route to try again, or Stop and then Refresh to look for the devices anew"
+            )
+        else:
+            status = f"Waiting to start {waiting} again{why}; the other routes play on"
+        self.name_routes()
+        self.status_label.setText(f"Status: {said}. {status}" if said else f"Status: {status}")
 
     def update_restart_buttons(self):
         """Restart Route is for a route whose audio runs."""
@@ -1172,23 +1274,41 @@ class MainWindow(QMainWindow):
 
         Its devices are opened again and its effects start clean, with the buffer size and
         pitch voices its controls show. A route that shares a device with it pauses for a
-        moment. If a device cannot be opened again, every stream has stopped, and the window
-        waits for the devices as after one that stopped responding.
+        moment. This is also how a route that stopped, after an audio error or a device that
+        did not come back, starts again. If a device cannot be opened, the routes left
+        without it wait for it while the others play on (`try_resume()`); when no route plays
+        any more, the window waits for every device as after one that stopped responding.
         """
         processor = self.audio_processor
         if not processor.running or processor.failed:
-            return  # nothing runs, or a failure is about to be reported
+            return  # nothing runs, or the window is about to stop or wait
         panel = self.routes[index]
         label = self.route_label(index)
         buffer_size, voices = panel.stream_settings()
+        playing = [other for other in self.routes if not other.route.down]
         try:
             interrupted = processor.restart_route(panel.route, buffer_size, voices)
         except AudioStartError as e:
-            self.wait_for_devices(
-                f"{label} could not be restarted",
-                f"Status: Could not restart {label}: {e}. Trying to start again; press Stop to give up",
+            cause = f"{label} could not be restarted"
+            if processor.failed:
+                self.wait_for_devices(
+                    cause, f"Status: Could not restart {label}: {e}. Trying to start again; press Stop to give up"
+                )
+                return
+            for other in self.routes:
+                if other.route.down and (other is panel or other in playing):
+                    self.waiting.setdefault(other, cause)
+                    other.reset_level_meters()
+            self.wait_for_routes()
+            self.status_label.setText(
+                f"Status: Could not restart {label}: {e}. Waiting to start {self.route_labels(self.waiting)} again; "
+                "the other routes play on"
             )
             return
+        self.waiting.pop(panel, None)
+        if not self.waiting:
+            self.resume_timer.stop()
+        self.name_routes()
         panel.reset_level_meters()
         panel.show_dropouts(0)
         status = f"Status: Restarted {label}"
@@ -1206,6 +1326,8 @@ class MainWindow(QMainWindow):
         such as "<devices> stopped responding"; `status` is said now.
         """
         self.stream_watch.stop()
+        self.resume_timer.stop()
+        self.waiting.clear()
         self.audio_processor.stop()
         for panel in self.routes:
             panel.reset_level_meters()
@@ -1223,6 +1345,7 @@ class MainWindow(QMainWindow):
         self.devices_changed = False  # every attempt looks for devices again
         self.reconnect_timer.start()
         self.update_restart_buttons()
+        self.name_routes()
         self.status_label.setText(status)
 
     def try_reconnect(self, counted=True):
@@ -1325,6 +1448,25 @@ class MainWindow(QMainWindow):
         if notes:
             status += f". Devices changed while audio ran ({'; '.join(notes)})"
         self.status_label.setText(status)
+
+    def on_route_failed(self, index, message):
+        """Processing failed on a route: it stops while the others play on. With none left playing, audio stops."""
+        processor = self.audio_processor
+        if not processor.running or not 0 <= index < len(self.routes):
+            return  # a late report, after audio stopped
+        if processor.failed:
+            self.on_audio_error(message)
+            return
+        panel = self.routes[index]
+        if not panel.route.down:
+            return  # started again since
+        self.waiting.pop(panel, None)
+        panel.reset_level_meters()
+        self.name_routes()
+        self.status_label.setText(
+            f"Status: {sentence(self.route_label(index))} stopped after an audio error: {message}. "
+            "The other routes play on; press Restart Route on its tab to start it again"
+        )
 
     # --- the log -------------------------------------------------------------------
 
@@ -1543,6 +1685,7 @@ class MainWindow(QMainWindow):
             self.session_app = None
         self.stream_watch.stop()
         self.reconnect_timer.stop()
+        self.resume_timer.stop()
         self.device_watch.close()
         for panel in self.routes:
             panel.close_shortcut()
