@@ -694,8 +694,8 @@ class EffectsChain:
         else:
             self.filter_states.pop("bass", None)
 
-        # Treble shelf filter. Left out, as the low-pass is, where its frequency is not below
-        # half the sample rate: at 8000 Hz, which headsets run at during calls, 4 kHz is half
+        # Treble shelf filter. Left out, as the low-pass is, unless its frequency is more than
+        # 100 Hz below half the sample rate: at 8000 Hz, which headsets run at during calls, 4 kHz is half
         # of it. Nothing lies above it there, the design does nothing, and its poles sit on
         # the unit circle, where a redesign (Biquad.set_coefficients) cannot carry it on.
         if abs(self.treble_gain) > 0.5 and self.treble_freq < self.sample_rate / 2 - 100:
