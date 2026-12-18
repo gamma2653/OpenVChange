@@ -491,7 +491,9 @@ class MainWindow(QMainWindow):
             key = ends["input"][:2]
             if key not in groups:
                 groups[key] = Group(overview_end(ends["input"]), [])
-            row = RouteRow(index, self.route_title(index), overview_end(ends["output"]), self.route_states(index))
+            output = overview_end(ends["output"])
+            # The panel's id() is the key: it stays with the route while others are added or removed.
+            row = RouteRow(index, self.route_title(index), output, self.route_states(index), id(self.routes[index]))
             groups[key].routes.append(row)
         return list(groups.values())
 

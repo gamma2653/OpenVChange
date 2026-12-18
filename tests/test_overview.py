@@ -174,6 +174,39 @@ def test_the_row_chosen_in_the_overview_stays_chosen_as_it_keeps_up(window):
     assert tree.currentItem() is tree.topLevelItem(0)
 
 
+def test_the_route_chosen_in_the_overview_stays_chosen_when_another_is_removed(window):
+    window.add_route()
+    window.add_route()
+    window.rename_route(1, "Discord")
+    window.show_overview()
+    tree = window.overview.tree
+    tree.setCurrentItem(tree.topLevelItem(0).child(1))
+
+    window.remove_route(0)  # drawn again, with Discord first
+
+    assert tree.currentItem() is not None
+    assert tree.currentItem().text(0) == "Discord"
+    assert tree.currentItem().data(0, ROUTE_INDEX_ROLE) == 0
+
+
+def test_the_overview_stays_where_it_was_scrolled_as_it_keeps_up(qapp, window):
+    for _ in range(20):
+        window.add_route()
+    window.show_overview()
+    qapp.processEvents()
+    tree = window.overview.tree
+    tree.setCurrentItem(tree.topLevelItem(0).child(0))
+    bar = tree.verticalScrollBar()
+    assert bar.maximum() > 0  # more routes than fit
+    bar.setValue(bar.maximum())
+    bottom = bar.value()
+
+    window.rename_route(0, "Discord")  # drawn again, with route 1 still chosen, out of sight
+
+    assert tree.currentItem().text(0) == "Discord"
+    assert bar.value() == bottom
+
+
 def test_double_clicking_a_route_shows_its_tab(window):
     window.add_route()
     window.tabs.setCurrentIndex(0)
