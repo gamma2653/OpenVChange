@@ -286,14 +286,7 @@ Before you open a pull request or report a bug, read [CONTRIBUTING.md](CONTRIBUT
 
 ## Releasing
 
-Versions and the changelog are managed with [Changesets](https://changesets.dev). This needs Node 22.11 or newer, used only for release tooling.
-
-```bash
-npm install          # once, to install the Changesets CLI
-npm run changeset    # describe a change and pick patch, minor, or major
-```
-
-Commit the generated file in `.changeset/` along with your change. After that, releases are automatic:
+The version and the changelog are made from changesets: small files in `.changeset/` that describe a change and say whether it is patch, minor, or major. Write one by hand, as [`.changeset/README.md`](.changeset/README.md) shows, and commit it along with your change. After that, releases are automatic:
 
 1. Pushing to `main` with pending changesets opens or updates a **Version OpenVChange** pull request. It bumps the version everywhere it appears and writes `CHANGELOG.md`.
 2. Merging that pull request, once the commit on `main` is signed as having passed CI (if it is not, run `./scripts/ci.ps1` on `main` and push), builds the Windows executable, checks that it starts (`scripts/check_exe.py`), and publishes a GitHub release tagged `v<version>`, with the executable attached and the changelog entry as release notes.

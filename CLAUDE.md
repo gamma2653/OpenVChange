@@ -31,17 +31,14 @@ poetry run ruff check .
 poetry run pytest
 poetry run openvchange --smoke
 
-# Test the Node release scripts (scripts/*.mjs; runs in CI)
-npm run release-tools -- sync --check
+# Check the changesets, and that the version is the same everywhere (needs Node; runs in CI)
+npx --yes https://github.com/gamma2653/workflows/releases/download/v1.1.0/release-tools-1.1.0.tgz check
 
 # Time the effects chain against the real-time budget
 poetry run python scripts/benchmark.py
 
 # Draw the icon again after changing scripts/make_icon.py
 poetry run python scripts/make_icon.py
-
-# Record a user-facing change for the next release (needs Node 22.11+)
-npm run changeset
 ```
 
 Release builds and the `package` job of the CI use Python 3.12. CI runs lint, the tests and the smoke check on 3.12 and on 3.10, the oldest version `pyproject.toml` allows, so code that needs a newer Python (`tomllib` unguarded, `except*`, `typing.Self`) fails there first. The locked NumPy (1.26) has no wheels for Python 3.13, so there it is compiled from source, which takes several minutes. Moving to Python 3.13 there means upgrading to NumPy 2 first.
@@ -71,13 +68,12 @@ CI runs on the developer's computer, not on GitHub: `./scripts/ci.ps1` runs the 
 
 ## Releases
 
-Releases are driven by Changesets. `package.json` is the version source of truth and exists only for that purpose; the app has no JavaScript.
+Releases are made from changesets. `release.json` is the version source of truth and exists only for that purpose. Nothing needs installing: the shared workflow in `gamma2653/workflows` reads the changesets itself.
 
 - User-facing changes should include a changeset file in `.changeset/` (frontmatter `"openvchange": patch|minor|major`, then a one-line summary)
-- Never edit the version in `pyproject.toml` or `openvchange/__init__.py` by hand; `release-tools sync` copies it from `package.json`, and CI fails if they differ
+- Never edit the version in `pyproject.toml` or `openvchange/__init__.py` by hand; the release workflow copies it from `release.json`, and CI fails if they differ
 - The executable is not code-signed. That needs a certificate, which the project does not have
 - `.github/workflows/release.yml` calls the shared workflow in `gamma2653/workflows`: it opens a "Version OpenVChange" pull request while changesets are pending, then, for a commit that is signed as having passed CI (or has a successful `local-ci` status), builds the exe, checks that it starts, and publishes a GitHub release tagged `v<version>` once that pull request is merged
-- `changeset init` and `changeset add` are interactive; write changeset files directly when working non-interactively
 
 ## Architecture
 

@@ -1,0 +1,16 @@
+{
+  "name": "openvchange",
+  "version": "0.3.0",
+  "title": "OpenVChange",
+  "prereleaseBelow1": true,
+  "versionIn": [
+    {
+      "file": "pyproject.toml",
+      "text": "version = \"{version}\""
+    },
+    {
+      "file": "openvchange/__init__.py",
+      "text": "__version__ = \"{version}\""
+    }
+  ]
+}

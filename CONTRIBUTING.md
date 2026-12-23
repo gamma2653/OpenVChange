@@ -16,7 +16,6 @@ You need:
 
 - **Python 3.10 to 3.14.** Use 3.12 if you can: releases are built with it. The locked NumPy (1.26) has no ready-made wheels for 3.13 and later, so there it is compiled from source, which needs a C compiler and takes several minutes.
 - **Poetry 2** (`python -m pip install "poetry>=2,<3"`, as CI does).
-- **Node 22.11 or later 22.x, 24, or 26 and newer** (the `engines` of `package.json`), only for the release tooling. The app has no JavaScript.
 
 ```bash
 git clone https://github.com/gamma2653/OpenVChange.git
@@ -24,8 +23,6 @@ cd OpenVChange
 poetry install --with dev
 poetry run openvchange
 ```
-
-`npm install` is only needed to write a changeset with `npm run changeset` (see [Changesets and versions](#changesets-and-versions)).
 
 ## The checks
 
@@ -37,7 +34,9 @@ It runs these (the jobs are in `ci.json`): the first three on Python 3.10 and 3.
 poetry run ruff check .          # lint
 poetry run pytest                # the tests
 poetry run openvchange --smoke   # start the app without a display, check it, and close it
-npm run release-tools -- sync --check   # the same version everywhere (after npm install)
+
+# The changesets are well formed and the version is the same everywhere (needs Node)
+npx --yes https://github.com/gamma2653/workflows/releases/download/v1.1.0/release-tools-1.1.0.tgz check
 ```
 
 - **Python 3.10** is the oldest version `pyproject.toml` allows. Code that needs a newer one (`tomllib` without the `tomli` fallback, `except*`, `typing.Self`) fails there first.
@@ -71,7 +70,7 @@ Users have files on disk and habits that depend on these. A change that needs to
 
 ## Changesets and versions
 
-Releases are made with [Changesets](https://changesets.dev). A change a user would notice comes with a changeset: a Markdown file in `.changeset/`, made with `npm run changeset` or written by hand:
+Releases are made from changesets. A change a user would notice comes with one: a Markdown file in `.changeset/`, written by hand under any name:
 
 ```markdown
 ---
@@ -84,7 +83,7 @@ Moving the pitch slider while audio runs no longer crackles when it crosses zero
 - Use `patch` for a fix, `minor` for something new, `major` for a change that breaks something users rely on.
 - Write the summary for users, as the entries in `CHANGELOG.md` are: what they will notice, not which function changed.
 - A change users cannot notice (tests, CI, notes like this file) needs no changeset.
-- Never edit the version in `package.json`, `pyproject.toml` or `openvchange/__init__.py` by hand. Merging the **Version OpenVChange** pull request that the Release workflow opens sets it everywhere, and a test fails if they differ.
+- Never edit the version in `release.json`, `pyproject.toml` or `openvchange/__init__.py` by hand. Merging the **Version OpenVChange** pull request that the Release workflow opens sets it everywhere, and a test fails if they differ.
 
 ## Packaging
 

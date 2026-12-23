@@ -1,19 +1,13 @@
 # Changesets
 
-This folder is managed by [Changesets](https://changesets.dev), which tracks
-the OpenVChange version and changelog.
+The files in this folder say what changed since the last release. The version
+and the changelog are made from them.
 
 ## Adding a changeset
 
-Any change that users would notice should ship with a changeset. Run:
-
-```bash
-npm run changeset
-```
-
-Pick a bump type and write a one-line summary. That creates a Markdown file in
-this folder; commit it along with your change. You can also write the file by
-hand, using any file name ending in `.md`:
+Any change that users would notice should ship with a changeset: a Markdown file
+in this folder with a bump type and a one-line summary. Write it by hand, under
+any file name ending in `.md`, and commit it along with your change:
 
 ```markdown
 ---

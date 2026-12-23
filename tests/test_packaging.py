@@ -110,10 +110,8 @@ def test_icon_matches_what_the_script_draws(qapp):
 
 
 def declared_versions() -> dict[str, str]:
-    lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     return {
-        "package.json": json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"],
-        "package-lock.json": lock["version"],
+        "release.json": json.loads((ROOT / "release.json").read_text(encoding="utf-8"))["version"],
         "pyproject.toml": tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["poetry"][
             "version"
         ],
