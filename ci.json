@@ -57,8 +57,7 @@
       "on": "linux",
       "image": "node:24",
       "run": [
-        "npm ci --ignore-scripts",
-        "npm run release-tools -- sync --check"
+        "npx --yes https://github.com/gamma2653/workflows/releases/download/v1.1.0/release-tools-1.1.0.tgz check"
       ],
       "timeoutMinutes": 10
     },

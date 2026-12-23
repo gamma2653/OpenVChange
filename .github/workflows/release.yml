@@ -25,7 +25,7 @@ jobs:
       contents: write
       pull-requests: write
       statuses: read
-    uses: gamma2653/workflows/.github/workflows/changesets.yml@v1
+    uses: gamma2653/workflows/.github/workflows/versions.yml@v1
     with:
       pr-title: Version OpenVChange
 

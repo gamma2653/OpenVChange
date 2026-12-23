@@ -26,11 +26,7 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Top-level JSON files (presets), except the npm manifest used by Changesets
+# Top-level JSON files (presets), except those of the CI and the version
 /*.json
 !/ci.json
-!/package.json
-!/package-lock.json
-
-# Node (Changesets tooling)
-node_modules/
+!/release.json
