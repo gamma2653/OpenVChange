@@ -274,14 +274,13 @@ poetry run ruff check .   # lint
 poetry run pytest         # test
 poetry run openvchange --smoke   # start the app without a display, check it, and close it
 poetry run python scripts/benchmark.py   # time the effects against the real-time budget
-npm test                  # test the release scripts (Node 22.11+; nothing to install)
 ```
 
 The tests run without a display and never open a real audio device, so they are safe to run anywhere.
 
 `--smoke` starts the app as a user would, but without a display (Qt's offscreen platform, unless `QT_QPA_PLATFORM` names another) and without waiting for input. It works in a temporary folder of its own, so your settings, presets and log are neither read nor changed, and it can run while the app is open. It checks that a second copy would be refused, builds and shows the window, lets it run for half a second, closes it, and builds it again from the settings it saved. It opens no audio stream. It exits with 0 when all went well; otherwise it prints what failed and exits with 1.
 
-Before a change is merged, `./scripts/ci.ps1` runs lint, the tests and the smoke check on the developer's own computer, on Windows and on Linux (in Docker), each on Python 3.10 (the oldest the project supports) and 3.12 (the one releases are built with). A few tests check what exists only on Windows (the messages Windows sends for a shortcut or a device change, the version details of the exe, and how `scripts/check_exe.py` starts the exe, gives it folders of its own and ends it) and are skipped elsewhere. Passing on Linux means the code runs and the window opens there without a display; it does not mean audio has been tried on it. Nothing is tested on macOS. The tests of the release scripts run too, on both.
+Before a change is merged, `./scripts/ci.ps1` runs lint, the tests and the smoke check on the developer's own computer, on Windows and on Linux (in Docker), each on Python 3.10 (the oldest the project supports) and 3.12 (the one releases are built with). A few tests check what exists only on Windows (the messages Windows sends for a shortcut or a device change, the version details of the exe, and how `scripts/check_exe.py` starts the exe, gives it folders of its own and ends it) and are skipped elsewhere. Passing on Linux means the code runs and the window opens there without a display; it does not mean audio has been tried on it. Nothing is tested on macOS. It also checks that the version is the same in every file that holds it.
 
 Before you open a pull request or report a bug, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -297,9 +296,9 @@ npm run changeset    # describe a change and pick patch, minor, or major
 Commit the generated file in `.changeset/` along with your change. After that, releases are automatic:
 
 1. Pushing to `main` with pending changesets opens or updates a **Version OpenVChange** pull request. It bumps the version everywhere it appears and writes `CHANGELOG.md`.
-2. Merging that pull request builds the Windows executable, checks that it starts (`scripts/check_exe.py`), and publishes a GitHub release tagged `v<version>`, with the executable attached and the changelog entry as release notes.
+2. Merging that pull request, once the commit on `main` is signed as having passed CI (if it is not, run `./scripts/ci.ps1` on `main` and push), builds the Windows executable, checks that it starts (`scripts/check_exe.py`), and publishes a GitHub release tagged `v<version>`, with the executable attached and the changelog entry as release notes.
 
-Versions below 1.0.0 are published as pre-releases. The workflow lives in `.github/workflows/release.yml`.
+Versions below 1.0.0 are published as pre-releases. The workflow is `.github/workflows/release.yml`; what it shares with other projects is in [gamma2653/workflows](https://github.com/gamma2653/workflows).
 
 ## Technical Details
 
