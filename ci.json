@@ -1,0 +1,84 @@
+{
+  "jobs": [
+    {
+      "name": "tests-3.10",
+      "on": "linux",
+      "dockerfile": "ci/Dockerfile",
+      "run": [
+        "uv venv --python 3.10 .venv",
+        "poetry install --with dev --no-interaction",
+        "poetry run ruff check .",
+        "poetry run pytest",
+        "poetry run openvchange --smoke"
+      ],
+      "env": {"QT_QPA_PLATFORM": "offscreen"}
+    },
+    {
+      "name": "tests-3.12",
+      "on": "linux",
+      "dockerfile": "ci/Dockerfile",
+      "run": [
+        "uv venv --python 3.12 .venv",
+        "poetry install --with dev --no-interaction",
+        "poetry run ruff check .",
+        "poetry run pytest",
+        "poetry run openvchange --smoke"
+      ],
+      "env": {"QT_QPA_PLATFORM": "offscreen"}
+    },
+    {
+      "name": "tests-windows-3.10",
+      "on": "windows",
+      "run": [
+        "uv python install 3.10",
+        "poetry env use (uv python find --no-project 3.10)",
+        "poetry install --no-interaction --with dev",
+        "poetry run ruff check .",
+        "poetry run pytest",
+        "poetry run openvchange --smoke"
+      ],
+      "env": {"QT_QPA_PLATFORM": "offscreen"}
+    },
+    {
+      "name": "tests-windows-3.12",
+      "on": "windows",
+      "run": [
+        "uv python install 3.12",
+        "poetry env use (uv python find --no-project 3.12)",
+        "poetry install --no-interaction --with dev",
+        "poetry run ruff check .",
+        "poetry run pytest",
+        "poetry run openvchange --smoke"
+      ],
+      "env": {"QT_QPA_PLATFORM": "offscreen"}
+    },
+    {
+      "name": "release-scripts",
+      "on": "linux",
+      "image": "node:24",
+      "run": [
+        "npm test"
+      ],
+      "timeoutMinutes": 5
+    },
+    {
+      "name": "release-scripts-windows",
+      "on": "windows",
+      "run": [
+        "npm test"
+      ],
+      "timeoutMinutes": 5
+    },
+    {
+      "name": "package",
+      "on": "windows",
+      "run": [
+        "uv python install 3.12",
+        "poetry env use (uv python find --no-project 3.12)",
+        "poetry install --no-interaction --with dev",
+        "poetry run pyinstaller --noconfirm openvchange.spec",
+        "poetry run python scripts/check_exe.py --timeout 120"
+      ]
+    }
+  ]
+}

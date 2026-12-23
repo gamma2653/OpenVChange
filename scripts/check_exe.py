@@ -24,8 +24,8 @@ and TMP) is in there too: a one-file build unpacks itself there and removes that
 only when it exits on its own, which an app ended by the check never does. The check
 removes the whole folder afterwards.
 
-Windows only, and it needs a desktop to show the window on: a signed-in session, as on
-the GitHub Windows runners. It exits with 1, saying why, when a check fails.
+Windows only, and it needs a desktop to show the window on: a signed-in session. The app
+itself may be open meanwhile. It exits with 1, saying why, when a check fails.
 """
 
 from __future__ import annotations
@@ -151,8 +151,8 @@ def version_problems(strings: dict[str, str], version: str) -> list[str]:
 # --- starting it -----------------------------------------------------------------------
 
 
-def window_titles() -> set[str]:
-    """The titles of the windows shown on the desktop. Windows only."""
+def windows() -> dict[int, str]:
+    """The windows shown on the desktop: the title of each by its handle. Windows only."""
     import ctypes
     from ctypes import wintypes
 
@@ -167,7 +167,7 @@ def window_titles() -> set[str]:
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowTextW.restype = ctypes.c_int
 
-    titles: set[str] = set()
+    shown: dict[int, str] = {}
 
     def collect(hwnd, _lparam):
         if user32.IsWindowVisible(hwnd):
@@ -175,11 +175,11 @@ def window_titles() -> set[str]:
             if length > 0:
                 buffer = ctypes.create_unicode_buffer(length + 1)
                 if user32.GetWindowTextW(hwnd, buffer, length + 1):
-                    titles.add(buffer.value)
+                    shown[hwnd] = buffer.value
         return True
 
     user32.EnumWindows(enum_proc(collect), 0)
-    return titles
+    return shown
 
 
 def end(process: subprocess.Popen) -> None:
@@ -212,17 +212,25 @@ def remove(folder: Path) -> None:
     print(f"Could not remove {folder}; delete it by hand.", file=sys.stderr)
 
 
-def wait_for_window(process: subprocess.Popen, title: str, timeout: float, before: set[str]) -> str | None:
-    """Why the program did not show a window titled `title` and keep it up, or None if it did."""
+def wait_for_window(process: subprocess.Popen, title: str, timeout: float, before: dict[int, str]) -> str | None:
+    """Why the program did not show a window titled `title` and keep it up, or None if it did.
+
+    `before` holds the windows that were there when it was started. They do not count, so
+    the check works while the app itself is open.
+    """
+
+    def opened() -> list[str]:
+        return sorted(name for handle, name in windows().items() if handle not in before)
+
     deadline = time.monotonic() + timeout
-    while title not in window_titles():
+    while title not in opened():
         code = process.poll()
         if code is not None:
             return f"It exited with code {code} without showing its window."
         if time.monotonic() >= deadline:
             # An error dialog (PyInstaller's, or Qt's when a plugin is missing) shows up here.
-            opened = sorted(window_titles() - before)
-            seen = f" Windows that opened meanwhile: {', '.join(repr(t) for t in opened)}." if opened else ""
+            others = opened()
+            seen = f" Windows that opened meanwhile: {', '.join(repr(t) for t in others)}." if others else ""
             return f'It showed no window titled "{title}" within {timeout:g} seconds.{seen}'
         time.sleep(POLL_SECONDS)
 
@@ -230,29 +238,19 @@ def wait_for_window(process: subprocess.Popen, title: str, timeout: float, befor
     code = process.poll()
     if code is not None:
         return f"It showed its window, then exited with code {code}."
-    if title not in window_titles():
+    if title not in opened():
         return "It showed its window, which then closed."
     return None
 
 
 def start_and_wait(
     command: list[str], title: str = WINDOW_TITLE, timeout: float = 60.0
-) -> tuple[str | None, subprocess.Popen | None]:
+) -> tuple[str | None, subprocess.Popen]:
     """Start a program, wait for its window, and end it.
 
     Returns why it failed (None if it did not) and the process, which has ended by then.
-    The process is None when the check refused to start it.
     """
-    before = window_titles()
-    if title in before:
-        return (
-            (
-                f'A window titled "{title}" is already open, so the check could not tell it from'
-                " the one it starts. Close it first."
-            ),
-            None,
-        )
-
+    before = windows()
     folder = Path(tempfile.mkdtemp(prefix="openvchange-check-"))
     try:
         appdata = folder / "AppData"
