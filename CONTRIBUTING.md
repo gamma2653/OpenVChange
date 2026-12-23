@@ -6,7 +6,7 @@ Thank you for helping. This file says how to set up the project, which checks a 
 
 OpenVChange is meant for Windows, macOS and Linux. Today it is built and tried on Windows only:
 
-- Releases are a Windows executable, and CI runs the Python checks on Windows.
+- Releases are a Windows executable, and CI runs the Python checks on Windows and Linux.
 - The keyboard shortcuts and finding devices that are plugged in or removed without pressing **Refresh** work only on Windows.
 - macOS and Linux are untested. The app is meant to run from source there, and its device lists show every audio system, since there is no WASAPI. The tests that need Windows are skipped there. PyAudio has ready-made wheels only for Windows, so on macOS and Linux `poetry install` compiles it, which needs a C compiler and PortAudio's headers (`brew install portaudio` on macOS, `portaudio19-dev` on Debian and Ubuntu).
 
@@ -29,7 +29,9 @@ poetry run openvchange
 
 ## The checks
 
-Every pull request runs these in CI (`.github/workflows/ci.yml`): the first three on Python 3.10 and 3.12, `npm test` on Node 24 on Ubuntu and on Windows. Run them before you push:
+CI runs on your own computer, not on GitHub. Commit, then run `./scripts/ci.ps1`. When every job passes, it signs the commit: it adds the line `CI-Passed: <hash>` to the message, where the hash is the id of the commit's tree. A commit that was already pushed gets an empty signed commit on top instead. `./scripts/ci.ps1 -Verify` checks the line. It needs PowerShell 7 and Docker, and uv for the Windows jobs.
+
+It runs these (the jobs are in `ci.json`): the first three on Python 3.10 and 3.12, `npm test` on Node 24, all on Linux in Docker and directly on Windows. One at a time:
 
 ```bash
 poetry run ruff check .          # lint
@@ -41,7 +43,7 @@ npm test                         # the tests of the release scripts
 - **Python 3.10** is the oldest version `pyproject.toml` allows. Code that needs a newer one (`tomllib` without the `tomli` fallback, `except*`, `typing.Self`) fails there first.
 - **Lint** is `ruff check` with the settings in `pyproject.toml`, which keep Ruff's default rules: errors such as unused imports, undefined names and invalid syntax. Line length and formatting are not checked. Keep lines to 120 characters (the `line-length` there), follow the style of the file you change, and do not reformat code your change does not touch.
 - **The smoke check** works in a temporary folder of its own and opens no audio stream, so it can run while the app is open.
-- **The Package workflow** (`.github/workflows/package.yml`) builds the executable and checks that it starts. It runs on pull requests that change `openvchange/`, the spec, the dependencies or `scripts/check_exe.py`. To check a build yourself: `poetry run pyinstaller openvchange.spec`, then `poetry run python scripts/check_exe.py`.
+- **The `package` job** builds the executable and checks that it starts. To check a build yourself: `poetry run pyinstaller openvchange.spec`, then `poetry run python scripts/check_exe.py`.
 
 ## Writing tests
 
@@ -86,14 +88,14 @@ Moving the pitch slider while audio runs no longer crackles when it crosses zero
 
 ## Packaging
 
-The executable is built from `openvchange.spec`. Anything added to `openvchange/assets/` is packed into it. If the build comes to depend on another file, add that file to the `paths` of `.github/workflows/package.yml`, or a pull request that changes it will not build the executable.
+The executable is built from `openvchange.spec`. Anything added to `openvchange/assets/` is packed into it.
 
 ## Pull requests
 
 - One subject per pull request. Keep refactors and reformatting out of a fix.
 - Say what changed and why, and how you checked it. For a change to sound or devices, say which system and what hardware you tried it on: the tests cannot hear.
 - When you change behaviour that `CLAUDE.md` or `README.md` describes, change the description in the same pull request.
-- CI has to pass before a pull request is merged.
+- CI has to pass before a pull request is merged: `./scripts/ci.ps1 -Verify` says whether its last commit is signed. If you cannot run it (it needs Windows), say so and the maintainer will.
 
 ## Reporting a bug
 

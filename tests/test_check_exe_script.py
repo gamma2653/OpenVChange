@@ -162,3 +162,23 @@ def test_a_program_that_shows_no_window_in_time_is_reported_and_ended(check_exe)
     problem, process = check_exe.start_and_wait(command, NO_SUCH_WINDOW, 1)
     assert problem.startswith(f'It showed no window titled "{NO_SUCH_WINDOW}" within 1 seconds.')
     assert process.returncode is not None
+
+
+class Running:
+    """Stands in for a program that keeps running."""
+
+    def poll(self):
+        return None
+
+
+def test_a_window_that_was_open_before_does_not_count(check_exe, monkeypatch):
+    monkeypatch.setattr(check_exe, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(check_exe, "SETTLE_SECONDS", 0)
+    title = check_exe.WINDOW_TITLE
+    before = {1: title}
+    monkeypatch.setattr(check_exe, "windows", lambda: {1: title, 3: "Error"})
+    problem = check_exe.wait_for_window(Running(), title, 0.05, before)
+    assert problem.startswith("It showed no window")
+    assert problem.endswith("Windows that opened meanwhile: 'Error'.")
+    monkeypatch.setattr(check_exe, "windows", lambda: {1: title, 2: title})
+    assert check_exe.wait_for_window(Running(), title, 5, before) is None

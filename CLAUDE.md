@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 OpenVChange is a real-time voice changer and audio router for Windows, written in Python. It captures audio from one or more input devices, runs it along routes that each have a chain of effects of their own, and plays the results on one or more output devices. The GUI is PySide6. It is distributed as a single executable built with PyInstaller.
 
-It targets Windows, macOS and Linux. CI runs lint, the tests and the smoke check on all three, but only Windows has been used by hand with real audio, and only Windows has a build. The system-wide shortcut (`hotkey.py`) and the device watch (`devicewatch.py`) are Windows only; elsewhere they do nothing and the window says so.
+It targets Windows, macOS and Linux. CI runs lint, the tests and the smoke check on Windows and Linux, not on macOS. Only Windows has been used by hand with real audio, and only Windows has a build. The system-wide shortcut (`hotkey.py`) and the device watch (`devicewatch.py`) are Windows only; elsewhere they do nothing and the window says so.
 
 `CONTRIBUTING.md` holds the same rules for people: setup, the checks, the testing rules, the file formats that must not break, and changesets. When a rule here changes, change it there too.
 
@@ -25,13 +25,13 @@ poetry run pyinstaller openvchange.spec
 # Check the build: its version details, and that it starts and shows its window
 poetry run python scripts/check_exe.py
 
-# Lint, test, and start and close the app without a display (all three run in CI on every pull request,
+# Lint, test, and start and close the app without a display (all three run in CI, `./scripts/ci.ps1`,
 # on Windows, macOS and Linux)
 poetry run ruff check .
 poetry run pytest
 poetry run openvchange --smoke
 
-# Test the Node release scripts (scripts/*.mjs; runs in CI on every pull request)
+# Test the Node release scripts (scripts/*.mjs; runs in CI)
 npm test
 
 # Time the effects chain against the real-time budget
@@ -44,9 +44,9 @@ poetry run python scripts/make_icon.py
 npm run changeset
 ```
 
-Release builds and the Package workflow use Python 3.12. CI runs lint, the tests and the smoke check on 3.12 and on 3.10, the oldest version `pyproject.toml` allows, so code that needs a newer Python (`tomllib` unguarded, `except*`, `typing.Self`) fails there first. The locked NumPy (1.26) has no wheels for Python 3.13, so there it is compiled from source, which takes six minutes on the GitHub runners. Moving to Python 3.13 there means upgrading to NumPy 2 first.
+Release builds and the `package` job of the CI use Python 3.12. CI runs lint, the tests and the smoke check on 3.12 and on 3.10, the oldest version `pyproject.toml` allows, so code that needs a newer Python (`tomllib` unguarded, `except*`, `typing.Self`) fails there first. The locked NumPy (1.26) has no wheels for Python 3.13, so there it is compiled from source, which takes several minutes. Moving to Python 3.13 there means upgrading to NumPy 2 first.
 
-The CI test job is a matrix of system and Python. The Windows legs keep the names `Lint and test (Python X)`; the macOS and Linux legs add the runner to the name. PyAudio has wheels only for Windows, so on macOS (`brew install portaudio`, with `CFLAGS`/`LDFLAGS` pointing at Homebrew's prefix) and Linux (`portaudio19-dev`, after `apt-get update`) it is built from the locked sdist. Linux also installs the libraries Qt's GUI loads on the offscreen platform (EGL, OpenGL, xkbcommon, fontconfig, D-Bus).
+CI runs on the developer's computer, not on GitHub: `./scripts/ci.ps1` runs the jobs in `ci.json` on `HEAD`. When every job passes, it signs the commit: it adds the line `CI-Passed: <hash>` to the message, where the hash is the id of the commit's tree. A commit that was already pushed gets an empty signed commit on top instead. `./scripts/ci.ps1 -Verify` checks the line. It needs PowerShell 7 and Docker, and uv for the Windows jobs. The jobs: lint, the tests and the smoke check on Python 3.10 and 3.12, on Linux (`tests-*`, in the image of `ci/Dockerfile`) and on Windows (`tests-windows-*`); the tests of the release scripts on both (`release-scripts*`); and the executable (`package`). PyAudio has wheels only for Windows, so on Linux (`portaudio19-dev`) and macOS (`brew install portaudio`, with `CFLAGS`/`LDFLAGS` pointing at Homebrew's prefix) it is built from the locked sdist. The image also has the libraries Qt's GUI loads on the offscreen platform (EGL, OpenGL, xkbcommon, fontconfig, D-Bus).
 
 ## Testing
 
@@ -64,7 +64,7 @@ The CI test job is a matrix of system and Python. The Windows legs keep the name
 
 ## Packaging
 
-- The tests run from source, so they cannot see a broken executable. `.github/workflows/package.yml` (Package) builds it on `windows-latest`, checks it, and keeps it as the `OpenVChange-exe` artifact. It runs on pull requests that change the spec, `pyproject.toml`, `poetry.lock`, anything under `openvchange/` (the code an import change can break, and the assets) or `scripts/check_exe.py`, and on every push to `main`. If the build comes to depend on another file, add it to those paths
+- The tests run from source, so they cannot see a broken executable. The `package` job of the CI (`ci.json`) builds it on Windows and checks it with `scripts/check_exe.py`
 - `scripts/check_exe.py` checks a build: the file is there, its version details (`VERSION_INFO` in the spec) name the project version, and it starts. `--smoke` starts and quits on its own, but on Qt's offscreen platform, which shows no window, so the check starts the exe as a user would instead, waits for a visible window titled `WINDOW_TITLE`, checks it is still up `SETTLE_SECONDS` later, and ends the process tree. `WINDOW_TITLE` must equal `MainWindow`'s title; a test fails if they part
 - It starts the app with `APPDATA` pointed at a new temporary folder (defaults, nothing of the user's read or written), `TEMP`/`TMP` pointed at another folder beside it, and without `QT_QPA_PLATFORM`, since the offscreen platform shows no window. A one-file build unpacks itself under `TEMP` and removes that copy only when it exits on its own, which an app ended by `taskkill /F` never does; the check removes its whole folder afterwards (`remove()`, retried while the ended app's files are still locked). It therefore needs a desktop, which the GitHub Windows runners have
 - `release.yml` runs the same check after the build and before it publishes
