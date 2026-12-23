@@ -25,19 +25,19 @@ poetry install --with dev
 poetry run openvchange
 ```
 
-`npm install` is only needed to write a changeset with `npm run changeset` (see [Changesets and versions](#changesets-and-versions)). `npm test` needs nothing installed.
+`npm install` is only needed to write a changeset with `npm run changeset` (see [Changesets and versions](#changesets-and-versions)).
 
 ## The checks
 
 CI runs on your own computer, not on GitHub. Commit, then run `./scripts/ci.ps1`. When every job passes, it signs the commit: it adds the line `CI-Passed: <hash>` to the message, where the hash is the id of the commit's tree. A commit that was already pushed gets an empty signed commit on top instead. `./scripts/ci.ps1 -Verify` checks the line. It needs PowerShell 7 and Docker, and uv for the Windows jobs.
 
-It runs these (the jobs are in `ci.json`): the first three on Python 3.10 and 3.12, `npm test` on Node 24, all on Linux in Docker and directly on Windows. One at a time:
+It runs these (the jobs are in `ci.json`): the first three on Python 3.10 and 3.12, all on Linux in Docker and directly on Windows. One at a time:
 
 ```bash
 poetry run ruff check .          # lint
 poetry run pytest                # the tests
 poetry run openvchange --smoke   # start the app without a display, check it, and close it
-npm test                         # the tests of the release scripts
+npm run release-tools -- sync --check   # the same version everywhere (after npm install)
 ```
 
 - **Python 3.10** is the oldest version `pyproject.toml` allows. Code that needs a newer one (`tomllib` without the `tomli` fallback, `except*`, `typing.Self`) fails there first.
@@ -55,7 +55,7 @@ Tests live in `tests/` and run without a display. A change in behaviour comes wi
 - **Windows-only tests** are skipped elsewhere (`windows_only` in `tests/test_hotkey.py`, `tests/test_device_watch.py` and `tests/test_check_exe_script.py`, and the test of the Windows settings location in `tests/test_settings.py`). `test_windows_accepts_and_releases_a_real_shortcut` registers a real shortcut (Ctrl+Alt+Shift+F24) for a moment, and is skipped where the `CI` environment variable is set.
 - **Effects** are tested by feeding synthetic signals through the engine and measuring the result (`tests/helpers.py`). The fast code in `dsp.py` and `filters.py` must match the plain sample-by-sample code in `tests/reference_dsp.py`. When you change how an effect sounds on purpose, change its reference too.
 - **Timing tests** (`tests/test_performance.py`) are loose on purpose: they catch a loop over every sample, not a slow machine. Do not tighten them.
-- **Scripts** in `scripts/` have tests too. The Python ones are loaded from their file by pytest; the Node ones are tested with Node's own runner in `tests/node/`. Each test copies the script into a new temporary folder with files of the test's own and runs it there (`tests/node/sandbox.mjs`), never against the real `package.json` or `CHANGELOG.md`.
+- **Scripts** in `scripts/` have tests too. They are loaded from their file by pytest.
 
 ## What must not break
 

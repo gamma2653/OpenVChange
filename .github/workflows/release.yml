@@ -1,86 +1,33 @@
 name: Release
 
-# On every push to main:
-#   - If there are pending changesets, open or update a "Version OpenVChange"
-#     pull request that bumps the version and writes CHANGELOG.md.
-#   - If there are none and the current version has no tag yet (which is the
-#     case right after that pull request is merged), build the Windows
-#     executable and publish it as a GitHub release.
-
+# Every push to main opens or updates the version pull request while changesets
+# are waiting. When there are none, the version on main has no release yet and its
+# commit passed CI (scripts/ci.ps1), it is released: the Windows
+# executable is built, started once as a check, and attached. The steps are in
+# gamma2653/workflows.
 on:
   push:
     branches: [main]
+  # The "local-ci" commit status, which may come after the push.
+  status:
   workflow_dispatch:
 
-# Queue runs rather than cancelling them, so a release build is never cut short.
+permissions: {}
+
+# One at a time, and never cut short.
 concurrency:
   group: release
   cancel-in-progress: false
 
-permissions: {}
-
 jobs:
   version:
-    name: Version pull request
-    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-    outputs:
-      release: ${{ steps.plan.outputs.release }}
-      version: ${{ steps.plan.outputs.version }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@v7
-
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install Changesets
-        run: npm ci
-
-      - name: Check versions are in step
-        run: npm run check-version
-
-      - name: Create or update version pull request
-        id: changesets
-        uses: changesets/action@v2
-        with:
-          version-script: npm run version-packages
-          commit-message: Version OpenVChange
-          pr-title: Version OpenVChange
-          # Tags and releases are created by the release job below, once the
-          # executable has been built.
-          create-github-releases: false
-          push-git-tags: false
-
-      - name: Decide whether to release
-        id: plan
-        if: steps.changesets.outputs.has-changesets == 'false'
-        run: |
-          version=$(node -p "require('./package.json').version")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          # --exit-code exits with 2 when the tag is not there. Any other failure (no
-          # network, no access) says nothing about the tag and must not start a release.
-          status=0
-          git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null || status=$?
-          case $status in
-            0)
-              echo "v$version is already tagged; nothing to release."
-              echo "release=false" >> "$GITHUB_OUTPUT"
-              ;;
-            2)
-              echo "v$version has no tag yet; releasing."
-              echo "release=true" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error::Could not ask origin whether v$version is tagged (git ls-remote exited with $status)"
-              exit 1
-              ;;
-          esac
+      statuses: read
+    uses: gamma2653/workflows/.github/workflows/changesets.yml@v1
+    with:
+      pr-title: Version OpenVChange
 
   release:
     name: Build and publish
@@ -92,8 +39,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -111,9 +56,6 @@ jobs:
       - name: Install dependencies
         run: poetry install --with dev --no-interaction
 
-      - name: Check versions are in step
-        run: node scripts/sync-version.mjs --check
-
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
@@ -127,18 +69,7 @@ jobs:
       - name: Check executable
         run: poetry run python scripts/check_exe.py --timeout 120
 
-      - name: Write release notes
-        run: node scripts/release-notes.mjs "$VERSION" release-notes.md
-
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          flags=()
-          # Versions below 1.0.0 are published as pre-releases.
-          if [[ "$VERSION" == 0.* ]]; then flags+=(--prerelease); fi
-          gh release create "v$VERSION" "dist/OpenVChange-$VERSION.exe" \
-            --title "OpenVChange v$VERSION" \
-            --notes-file release-notes.md \
-            --target "$GITHUB_SHA" \
-            "${flags[@]}"
+      - uses: gamma2653/workflows/publish@v1
+        with:
+          tag: ${{ needs.version.outputs.tag }}
+          files: dist/OpenVChange-${{ needs.version.outputs.version }}.exe

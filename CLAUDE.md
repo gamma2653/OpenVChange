@@ -32,7 +32,7 @@ poetry run pytest
 poetry run openvchange --smoke
 
 # Test the Node release scripts (scripts/*.mjs; runs in CI)
-npm test
+npm run release-tools -- sync --check
 
 # Time the effects chain against the real-time budget
 poetry run python scripts/benchmark.py
@@ -46,7 +46,7 @@ npm run changeset
 
 Release builds and the `package` job of the CI use Python 3.12. CI runs lint, the tests and the smoke check on 3.12 and on 3.10, the oldest version `pyproject.toml` allows, so code that needs a newer Python (`tomllib` unguarded, `except*`, `typing.Self`) fails there first. The locked NumPy (1.26) has no wheels for Python 3.13, so there it is compiled from source, which takes several minutes. Moving to Python 3.13 there means upgrading to NumPy 2 first.
 
-CI runs on the developer's computer, not on GitHub: `./scripts/ci.ps1` runs the jobs in `ci.json` on `HEAD`. When every job passes, it signs the commit: it adds the line `CI-Passed: <hash>` to the message, where the hash is the id of the commit's tree. A commit that was already pushed gets an empty signed commit on top instead. `./scripts/ci.ps1 -Verify` checks the line. It needs PowerShell 7 and Docker, and uv for the Windows jobs. The jobs: lint, the tests and the smoke check on Python 3.10 and 3.12, on Linux (`tests-*`, in the image of `ci/Dockerfile`) and on Windows (`tests-windows-*`); the tests of the release scripts on both (`release-scripts*`); and the executable (`package`). PyAudio has wheels only for Windows, so on Linux (`portaudio19-dev`) and macOS (`brew install portaudio`, with `CFLAGS`/`LDFLAGS` pointing at Homebrew's prefix) it is built from the locked sdist. The image also has the libraries Qt's GUI loads on the offscreen platform (EGL, OpenGL, xkbcommon, fontconfig, D-Bus).
+CI runs on the developer's computer, not on GitHub: `./scripts/ci.ps1` runs the jobs in `ci.json` on `HEAD`. When every job passes, it signs the commit: it adds the line `CI-Passed: <hash>` to the message, where the hash is the id of the commit's tree. A commit that was already pushed gets an empty signed commit on top instead. `./scripts/ci.ps1 -Verify` checks the line. It needs PowerShell 7 and Docker, and uv for the Windows jobs. The jobs: lint, the tests and the smoke check on Python 3.10 and 3.12, on Linux (`tests-*`, in the image of `ci/Dockerfile`) and on Windows (`tests-windows-*`); the version in every file that holds it (`versions`); and the executable (`package`). PyAudio has wheels only for Windows, so on Linux (`portaudio19-dev`) and macOS (`brew install portaudio`, with `CFLAGS`/`LDFLAGS` pointing at Homebrew's prefix) it is built from the locked sdist. The image also has the libraries Qt's GUI loads on the offscreen platform (EGL, OpenGL, xkbcommon, fontconfig, D-Bus).
 
 ## Testing
 
@@ -60,7 +60,7 @@ CI runs on the developer's computer, not on GitHub: `./scripts/ci.ps1` runs the 
 - Output must not depend on the buffer size; `test_output_does_not_depend_on_the_buffer_size` guards that
 - `tests/reference_dsp.py` holds plain sample-by-sample implementations of the delay, the gain, the pitch shifter, the compressor, and a second-order filter. The fast code in `dsp.py` and `filters.py` must match them (`tests/test_matches_reference.py`, `tests/test_filters.py`), so an optimisation never changes the sound. When the behaviour of an effect is changed on purpose, change its reference too, or replace it by tests of the new behaviour
 - Timing tests are loose on purpose (`tests/test_performance.py`): they catch a loop over every sample, not a slow machine
-- Every script in `scripts/` has tests. The Python ones are loaded from their file by pytest (`tests/test_benchmark_script.py`, `tests/test_check_exe_script.py`; `make_icon.py` through the icon tests in `tests/test_packaging.py`). The Node ones are tested with Node's own runner in `tests/node/*.test.mjs` (`npm test`, nothing to install). They find the repository relative to themselves, so `tests/node/sandbox.mjs` copies the script into a temporary folder with files of the test's own and runs it there; a test never touches the real `package.json` or `CHANGELOG.md`
+- Every script in `scripts/` has tests. The Python ones are loaded from their file by pytest (`tests/test_benchmark_script.py`, `tests/test_check_exe_script.py`; `make_icon.py` through the icon tests in `tests/test_packaging.py`).
 
 ## Packaging
 
@@ -74,9 +74,9 @@ CI runs on the developer's computer, not on GitHub: `./scripts/ci.ps1` runs the 
 Releases are driven by Changesets. `package.json` is the version source of truth and exists only for that purpose; the app has no JavaScript.
 
 - User-facing changes should include a changeset file in `.changeset/` (frontmatter `"openvchange": patch|minor|major`, then a one-line summary)
-- Never edit the version in `pyproject.toml` or `openvchange/__init__.py` by hand; `scripts/sync-version.mjs` copies it from `package.json`, and CI fails if they differ
+- Never edit the version in `pyproject.toml` or `openvchange/__init__.py` by hand; `release-tools sync` copies it from `package.json`, and CI fails if they differ
 - The executable is not code-signed. That needs a certificate, which the project does not have
-- `.github/workflows/release.yml` opens a "Version OpenVChange" pull request while changesets are pending, then builds the exe, checks that it starts, and publishes a GitHub release tagged `v<version>` once that pull request is merged
+- `.github/workflows/release.yml` calls the shared workflow in `gamma2653/workflows`: it opens a "Version OpenVChange" pull request while changesets are pending, then, for a commit that is signed as having passed CI (or has a successful `local-ci` status), builds the exe, checks that it starts, and publishes a GitHub release tagged `v<version>` once that pull request is merged
 - `changeset init` and `changeset add` are interactive; write changeset files directly when working non-interactively
 
 ## Architecture

@@ -53,21 +53,14 @@
       "env": {"QT_QPA_PLATFORM": "offscreen"}
     },
     {
-      "name": "release-scripts",
+      "name": "versions",
       "on": "linux",
       "image": "node:24",
       "run": [
-        "npm test"
+        "npm ci --ignore-scripts",
+        "npm run release-tools -- sync --check"
       ],
-      "timeoutMinutes": 5
-    },
-    {
-      "name": "release-scripts-windows",
-      "on": "windows",
-      "run": [
-        "npm test"
-      ],
-      "timeoutMinutes": 5
+      "timeoutMinutes": 10
     },
     {
       "name": "package",
