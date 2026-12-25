@@ -36,7 +36,10 @@ def smoothed_gain(data: np.ndarray, smoothed: float, target: float, coeff: float
 class PitchState:
     """State of the reference pitch shifter, as it is when a stream starts."""
 
-    def __init__(self, voices: int = 4, window_size: int = 2048, buffer_size: int = 8192) -> None:
+    def __init__(
+        self, voices: int = 4, window_size: int = 2048, buffer_size: int = 8192, reach: int = 400
+    ) -> None:
+        self.reach = reach
         self.window_size = window_size
         self.buffer_size = buffer_size
         self.voices = voices
@@ -44,6 +47,32 @@ class PitchState:
         self.write_pos = buffer_size // 2
         self.read_pos = [0.0] * voices
         self.fade_pos = [i / voices for i in range(voices)]
+
+
+def pitch_restart(state: PitchState, v: int) -> float:
+    """Where voice `v` starts its next grain, once the sample at `write_pos` has been written.
+
+    Every place within `reach` of half the line back is compared with what the voice that
+    started last reads next, over 1024 samples. The most alike wins, and the middle of equals.
+    """
+    others = [u for u in range(state.voices) if u != v]
+    last = min(others, key=lambda u: state.fade_pos[u]) if others else v
+    anchor = int(state.read_pos[last])
+    frac = state.read_pos[last] - anchor
+    ahead = np.arange(1024)
+    wanted = state.buffer[(anchor + ahead) % state.buffer_size].astype(np.float64)
+
+    best, best_score = 0, -np.inf
+    for offset in range(-state.reach, state.reach + 1):
+        start = state.write_pos - state.buffer_size // 2 + offset
+        candidate = state.buffer[(start + ahead) % state.buffer_size].astype(np.float64)
+        likeness = np.dot(candidate, wanted) / (
+            np.sqrt(np.dot(candidate, candidate) * np.dot(wanted, wanted)) + 1e-9
+        )
+        score = likeness - 0.01 * abs(offset) / state.reach
+        if score > best_score:
+            best, best_score = start % state.buffer_size, score
+    return float(best) + frac
 
 
 def pitch_shift(data: np.ndarray, semitones: float, state: PitchState) -> np.ndarray:
@@ -79,9 +108,11 @@ def pitch_shift(data: np.ndarray, semitones: float, state: PitchState) -> np.nda
 
             state.fade_pos[v] += fade_inc
 
+        # Once every voice has moved on
+        for v in range(state.voices):
             if state.fade_pos[v] >= 1.0:
                 state.fade_pos[v] -= 1.0
-                state.read_pos[v] = float((state.write_pos - buf_size // 2) % buf_size)
+                state.read_pos[v] = pitch_restart(state, v)
 
         if total_weight > 0.001:
             output[i] = mixed_sample / total_weight

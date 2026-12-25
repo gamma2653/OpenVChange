@@ -115,7 +115,7 @@ BUILT_IN: dict[str, dict[str, int | bool]] = {
         compressor_makeup=8,
     ),
     "Deep voice": preset(
-        gain=3,
+        gain=-3,
         pitch=-40,
         # A deeper voice, not a slowed-down one: formants only a little lower.
         formant=-15,
@@ -129,7 +129,7 @@ BUILT_IN: dict[str, dict[str, int | bool]] = {
         compressor_makeup=2,
     ),
     "Giant": preset(
-        gain=5,
+        gain=-3,
         pitch=-80,
         formant=-40,
         formant_preserve=True,
@@ -143,7 +143,7 @@ BUILT_IN: dict[str, dict[str, int | bool]] = {
         compressor_makeup=2,
     ),
     "Higher voice": preset(
-        gain=6,
+        gain=1,
         pitch=40,
         formant=15,
         formant_preserve=True,
@@ -154,7 +154,7 @@ BUILT_IN: dict[str, dict[str, int | bool]] = {
     ),
     # Formants follow the pitch here, as on a record played too fast.
     "Chipmunk": preset(
-        gain=4,
+        gain=2,
         pitch=90,
         treble=3,
         high_pass_enabled=True,
