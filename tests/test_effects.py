@@ -36,6 +36,7 @@ EVERYTHING = {
     "high_pass_hz": 120.0,
     "low_pass_enabled": True,
     "low_pass_hz": 9000.0,
+    "noise_reduction_enabled": True,
     "expander_enabled": True,
     "expander_threshold_percent": 2.0,
     "expander_ratio": 3.0,
@@ -74,7 +75,7 @@ def test_bypass_clears_filter_state_so_reenabling_starts_clean():
     assert p.effects.filter_states == {}
 
 
-@pytest.mark.parametrize("settings", [{"delay_ms": 250.0}, {"pitch_semitones": 5.0}])
+@pytest.mark.parametrize("settings", [{"delay_ms": 250.0}, {"pitch_semitones": 5.0}, {"noise_reduction_enabled": True}])
 def test_reenabling_effects_never_plays_audio_from_before_the_bypass(settings):
     p = make_processor(**settings)
     process(p, voice_like(0.5))

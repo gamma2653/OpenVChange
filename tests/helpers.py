@@ -25,6 +25,9 @@ DEFAULTS = {
     "high_pass_hz": 80.0,
     "low_pass_enabled": False,
     "low_pass_hz": 16000.0,
+    "noise_reduction_enabled": False,
+    "noise_reduction_db": 12.0,
+    "noise_reduction_buffer_ms": 20.0,
     "expander_enabled": False,
     "expander_threshold_percent": 1.0,
     "expander_ratio": 2.0,
@@ -64,6 +67,9 @@ def make_processor(sample_rate: int = SAMPLE_RATE, **settings: float) -> AudioPr
     fx.set_low_cut(s["high_pass_hz"])
     fx.set_low_pass_enabled(bool(s["low_pass_enabled"]))
     fx.set_high_cut(s["low_pass_hz"])
+    fx.set_noise_reduction_enabled(bool(s["noise_reduction_enabled"]))
+    fx.set_noise_reduction(s["noise_reduction_db"])
+    fx.set_noise_reduction_buffer(s["noise_reduction_buffer_ms"])
     fx.set_expander_enabled(bool(s["expander_enabled"]))
     fx.set_expander_threshold(s["expander_threshold_percent"])
     fx.set_expander_ratio(s["expander_ratio"])

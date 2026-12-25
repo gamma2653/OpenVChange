@@ -11,6 +11,7 @@ import numpy.typing as npt
 
 from openvchange import filters
 from openvchange.formant import FormantShifter
+from openvchange.noise import NoiseReducer
 
 
 def follow(
@@ -103,8 +104,8 @@ EXPANDER_SILENCE = 1e-10
 class EffectsChain:
     """The effects, in the order the signal passes through them.
 
-    Expander, high-pass, low-pass, bass shelf, treble shelf, de-esser, compressor,
-    pitch shift, formant shift, delay, gain, soft clip.
+    Noise reduction, expander, high-pass, low-pass, bass shelf, treble shelf, de-esser,
+    compressor, pitch shift, formant shift, delay, gain, soft clip.
 
     State is carried between calls to `process`, so audio can be fed in buffers of any
     size without clicks.
@@ -139,6 +140,13 @@ class EffectsChain:
         self.delay_buffer_size = delay_buffer_size(sample_rate)
         self.delay_buffer = np.zeros(self.delay_buffer_size, dtype=np.float32)
         self.delay_write_pos = 0
+
+        # Noise reduction. The buffer is the length of the frames it works on, and the
+        # delay it adds. The reducer is made for one length (apply_noise_reduction).
+        self.noise_reduction_enabled = False
+        self.noise_reduction_db = 12.0  # The most any frequency is turned down
+        self.noise_reduction_buffer_ms = 20.0
+        self.noise_reducer: NoiseReducer | None = None
 
         # Expander/Gate (replaces simple noise gate)
         self.expander_enabled = False
@@ -196,6 +204,7 @@ class EffectsChain:
 
     def set_sample_rate(self, sample_rate: int) -> None:
         if sample_rate != self.sample_rate:
+            self.noise_reducer = None
             self.formant_shifter = FormantShifter(sample_rate)
             # The delay line holds the longest delay in samples, so it follows the rate.
             self.delay_buffer_size = delay_buffer_size(sample_rate)
@@ -232,6 +241,7 @@ class EffectsChain:
         `process()` to empty before the next buffer it processes.
         """
         self.filter_states = {}
+        self.noise_reducer = None
         self.formant_shifter.reset()
         self._rest_expander()
         self._rest_compressor()
@@ -311,6 +321,18 @@ class EffectsChain:
         """Set pitch shift in semitones (-12 to +12)."""
         self.pitch_semitones = semitones
 
+    # Noise reduction setters
+    def set_noise_reduction_enabled(self, enabled: bool) -> None:
+        self.noise_reduction_enabled = enabled
+
+    def set_noise_reduction(self, db: float) -> None:
+        """Set how far noise is turned down, in dB."""
+        self.noise_reduction_db = db
+
+    def set_noise_reduction_buffer(self, ms: float) -> None:
+        """Set how much audio the noise reduction works on at a time, in milliseconds."""
+        self.noise_reduction_buffer_ms = ms
+
     # Expander setters
     def set_expander_threshold(self, percent: float) -> None:
         self.expander_threshold = percent / 100.0
@@ -346,6 +368,22 @@ class EffectsChain:
 
     def set_deesser_reduction(self, db: float) -> None:
         self.deesser_reduction_db = db
+
+    def apply_noise_reduction(self, data: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
+        """Turn steady background noise down, frequency by frequency.
+
+        While it is in use this adds `noise_reducer.latency` samples of delay. The buffer
+        length may be changed by another thread at any time, so it is read once here. A
+        new length starts afresh, and so does switching it on again.
+        """
+        if not self.noise_reduction_enabled:
+            self.noise_reducer = None
+            return data
+        buffer_ms = self.noise_reduction_buffer_ms
+        reducer = self.noise_reducer
+        if reducer is None or reducer.buffer_ms != buffer_ms:
+            reducer = self.noise_reducer = NoiseReducer(self.sample_rate, buffer_ms)
+        return reducer.process(data, self.noise_reduction_db)
 
     def apply_expander(self, data: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
         """Turn the signal down while it is quieter than the threshold.
@@ -704,6 +742,10 @@ class EffectsChain:
         # The effects were bypassed: what the lines held from before must not come back.
         if self.lines_stale:
             self.clear_lines()
+
+        # Noise reduction. First, since it learns the noise from the untouched input: a
+        # gate before it would hide the noise between words.
+        data = self.apply_noise_reduction(data)
 
         # Expander/Gate (smooth envelope-based)
         data = self.apply_expander(data)

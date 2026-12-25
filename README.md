@@ -14,6 +14,7 @@ The signal passes through the effects in this order. Each can be switched off or
 
 | Effect | What it does | Range |
 |--------|--------------|-------|
+| Noise reduction | Turns down steady background noise, such as a fan or hiss, also while someone speaks. It learns the noise by itself, best during pauses; a tone held for longer than about 1.5 s counts as noise too | Reduction 0 to 40 dB, buffer length 10, 20, 40 or 80 ms |
 | Expander / gate | Turns the signal down while it is quieter than the threshold, to hide background noise between words | Threshold 0 to 20 %, ratio 1.5:1 to 10:1, attack 1 to 50 ms, release 20 to 500 ms |
 | High-pass filter | Removes rumble | 20 to 500 Hz. At 20 Hz it leaves the sound as it is |
 | Low-pass filter | Removes hiss and harshness | 1 to 20 kHz |
@@ -194,7 +195,7 @@ OpenVChange uses Qt's Fusion look. Options it does not know are Qt's own and are
 ### Controls
 
 1. **Set up the routes.** On the tab of a route, choose its input and its output. Press **Refresh** if a device is missing. **Add Route** adds another tab; the cross on a tab removes its route.
-2. **Choose a preset,** or set the effects by hand. With several routes, open the tab of the one to change first. The **Main** tab has the tone and pitch controls, the **Dynamics** tab has the expander, compressor, and de-esser.
+2. **Choose a preset,** or set the effects by hand. With several routes, open the tab of the one to change first. The **Main** tab has the tone and pitch controls, the **Dynamics** tab has the noise reduction, expander, compressor, and de-esser.
 3. **Start.** Watch the meters. If the red light on the input meter comes on, turn the microphone down. If the one on the output meter comes on, turn the gain down.
 4. **Stop** ends processing. **Reset to Defaults** returns every setting of the route shown to neutral.
 
@@ -202,7 +203,9 @@ Settings can be changed while audio is running, with two exceptions. The buffer 
 
 ### Delay through the app
 
-Every buffer of audio takes its own length to collect, which is 21 ms at the default size of 1024 samples. Smaller buffers lower the delay and raise the risk of dropouts. On top of that, the pitch shifter adds between 40 and 110 ms while the pitch is shifted, and formant control adds about 20 ms while it is in use.
+Every buffer of audio takes its own length to collect, which is 21 ms at the default size of 1024 samples. Smaller buffers lower the delay and raise the risk of dropouts. On top of that, the pitch shifter adds between 40 and 110 ms while the pitch is shifted, formant control adds about 20 ms while it is in use, and noise reduction adds its buffer length.
+
+The **Buffer Length** of the noise reduction is how much audio it looks at together, and has nothing to do with the buffer size under **Advanced Settings**. A longer one removes more of the noise that lies between the tones of a voice, but adds more delay and can blur sudden sounds. It can be changed while audio runs; the noise is then learned again, which takes a moment.
 
 A single route runs both of its devices as one stream. More routes run each device on its own, and since no two devices keep exactly the same time, the audio waits in a queue between them. That adds one to two buffers of delay, or about 20 ms if the buffers are shorter than 10 ms. For the shortest delay with several outputs, lower the buffer size.
 
@@ -304,11 +307,12 @@ Versions below 1.0.0 are published as pre-releases. The workflow is `.github/wor
 | Filters | Second-order, from the Audio EQ Cookbook by Robert Bristow-Johnson. High-pass and low-pass are Butterworth |
 | Pitch shift | Delay line read by 1 to 8 crossfaded voices, 4 by default. Each starts where its waveform lines up with the one before |
 | Formant shift | Spectral envelope from the cepstrum, moved frame by frame. Frames of 1024 samples at 48 kHz |
+| Noise reduction | Wiener filter on overlapping frames as long as the buffer length. The noise at each frequency is estimated from its quietest moment in the last 1.5 s |
 | Processing time | About 2 ms per route and 1024-sample buffer with every effect on, which is 8 % of the time available |
 
 ### Signal Flow
 
-Input → Expander → High-Pass → Low-Pass → Bass → Treble → De-esser → Compressor → Pitch → Formant → Delay → Gain → Soft Clip → Output
+Input → Noise Reduction → Expander → High-Pass → Low-Pass → Bass → Treble → De-esser → Compressor → Pitch → Formant → Delay → Gain → Soft Clip → Output
 
 ## Dependencies
 
