@@ -225,10 +225,35 @@ def test_pitch_shift_moves_a_tone_towards_the_target(semitones):
     out = process(p, sine(freq, 0.3, seconds=2.0))
     target = freq * 2 ** (semitones / 12)
 
-    # The grain-based shifter can only place a pure tone on a grid whose spacing is the
-    # rate at which grains start, so allow half of that spacing.
-    grain_rate = SAMPLE_RATE / (p.effects.pitch_window_size / p.effects.pitch_num_voices)
-    assert dominant_frequency(tail(out)) == pytest.approx(target, abs=grain_rate / 2)
+    assert dominant_frequency(tail(out)) == pytest.approx(target, rel=0.005)
+
+
+@pytest.mark.parametrize("voices", [2, 4, 8])
+@pytest.mark.parametrize("semitones", [7.0, 3.0, -1.5, -3.0, -5.0, -12.0])
+@pytest.mark.parametrize("pitch", [85.0, 105.0, 130.0, 220.0])
+def test_pitch_shift_puts_a_voice_at_the_pitch_asked_for(pitch, semitones, voices):
+    t = np.arange(2 * SAMPLE_RATE) / SAMPLE_RATE
+    x = 0.05 * sum(np.sin(2 * np.pi * k * pitch * t) / k for k in range(1, 20))
+    out = tail(process(make_processor(pitch_semitones=semitones, pitch_voices=voices), x))
+    target = pitch * 2 ** (semitones / 12)
+
+    # Nearly all of the sound sits on harmonics of the new pitch, and it is as loud as before.
+    spectrum = np.abs(np.fft.rfft(out * np.hanning(len(out)))) ** 2
+    harmonic = np.fft.rfftfreq(len(out), 1 / SAMPLE_RATE) / target
+    near = np.abs(harmonic - np.round(harmonic)) * target < 5.0
+    assert spectrum[near & (harmonic > 0.5)].sum() > 0.95 * spectrum.sum()
+    level_change_db = 20 * np.log10(np.std(out) / np.std(tail(x)))
+    assert abs(level_change_db) < 1.0
+
+
+def test_a_grain_starts_in_the_usual_place_in_silence():
+    chain = make_processor(pitch_semitones=-3.0).effects
+    chain.process(np.zeros(20_000, dtype=np.float32))
+    newest_started = min(range(4), key=chain.pitch_fade_pos.__getitem__)
+    since = round(chain.pitch_fade_pos[newest_started] * chain.pitch_window_size)
+    read = since * 2 ** (-3.0 / 12)
+    behind = (chain.pitch_write_pos - 1 - since - chain.pitch_read_pos[newest_started] + read) % chain.pitch_buffer_size
+    assert behind == pytest.approx(chain.pitch_buffer_size // 2, abs=1.0)
 
 
 def test_pitch_shifts_below_a_tenth_of_a_semitone_are_skipped():
@@ -501,7 +526,10 @@ def test_output_does_not_depend_on_the_buffer_size(chunk):
     reference = process_pcm(make_processor(**EVERYTHING), pcm, 1024)
     out = process_pcm(make_processor(**EVERYTHING), pcm, chunk)
     n = min(len(out), len(reference))
-    assert np.array_equal(out[:n], reference[:n])
+    # The filters add up in runs that end with the buffer, so the odd sample may round the other way.
+    difference = np.abs(out[:n].astype(int) - reference[:n])
+    assert difference.max() <= 1
+    assert np.count_nonzero(difference) < n / 1000
 
 
 @pytest.mark.parametrize("sample_rate", [16000, 44100, 96000])

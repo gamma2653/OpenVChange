@@ -58,6 +58,15 @@ DEESSER_RELEASE_MS = 50.0
 # Formant shifts smaller than this, about a twentieth of a semitone, are skipped.
 FORMANT_RATIO_MIN = 0.003
 
+# A grain of the pitch shifter may start anywhere within one cycle of this frequency, so any
+# voice down to it can be lined up with. The reach to either side is capped, in samples, so
+# that no voice reads past the ends of the line within the range of the pitch slider.
+PITCH_ALIGN_LOWEST_HZ = 60.0
+PITCH_ALIGN_REACH_MAX = 800
+
+# How much audio is compared to line grains up, in samples: over a cycle of a low voice.
+PITCH_ALIGN_SAMPLES = 1024
+
 # The longest delay, in milliseconds. The delay slider goes this far.
 DELAY_MAX_MS = 10000
 
@@ -448,7 +457,8 @@ class EffectsChain:
 
         Multiple read pointers traverse a circular buffer at the shifted rate.
         Each pointer has an independent fade phase that controls its amplitude.
-        When the fade of a pointer reaches zero, it resets to a new position.
+        When the fade of a pointer reaches zero, it resets to a new position, chosen so that
+        the waves of the pointers line up (`_pitch_restart_position`).
         More pointers = smoother sound with less artifacts.
 
         Below a tenth of a semitone `data` is passed on as it is, but still written into
@@ -463,20 +473,22 @@ class EffectsChain:
 
         samples = data.astype(np.float32)
         output = np.empty(len(samples), dtype=np.float32)
-        # A piece must fit in the buffer, or it would overwrite what it still has to read.
-        piece_size = self.pitch_buffer_size
-        for start in range(0, len(samples), piece_size):
-            piece = samples[start : start + piece_size]
+        # A piece ends where a voice restarts, since where it does so depends on the audio up
+        # to there. That also keeps it shorter than the line.
+        start = 0
+        while start < len(samples):
+            piece = samples[start : start + self._pitch_samples_to_restart(len(samples) - start)]
             output[start : start + len(piece)] = self._pitch_shift_piece(piece)
+            start += len(piece)
         return output
 
     def _pitch_shift_piece(self, piece: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        """Shift a piece that fits in the line and in which a voice restarts at its last sample at most."""
         n = len(piece)
         size = self.pitch_buffer_size
         buf = self.pitch_buffer
         write_start = self.pitch_write_pos
         shift_factor = 2 ** (self.pitch_semitones / 12.0)
-        fade_inc = 1.0 / self.pitch_window_size
 
         # Write the whole piece first, keeping what it overwrites: a voice reading a
         # slot before its sample has been written must still see the old content.
@@ -488,7 +500,7 @@ class EffectsChain:
         mixed = np.zeros(n, dtype=np.float64)
         total_weight = np.zeros(n, dtype=np.float64)
         for v in range(self.pitch_num_voices):
-            positions, fades = self._pitch_voice_path(v, n, write_start, shift_factor, fade_inc)
+            positions, fades = self._pitch_voice_path(v, n, shift_factor)
 
             # Read with linear interpolation
             whole = positions.astype(np.int64)
@@ -504,8 +516,50 @@ class EffectsChain:
             total_weight += fade
 
         self.pitch_write_pos = (write_start + n) % size
+        for v in range(self.pitch_num_voices):
+            if self.pitch_fade_pos[v] >= 1.0:
+                self.pitch_fade_pos[v] -= 1.0
+                self.pitch_read_pos[v] = self._pitch_restart_position(v)
+
         audible = total_weight > 0.001
         return np.where(audible, mixed / np.where(audible, total_weight, 1.0), 0.0).astype(np.float32)
+
+    def _pitch_samples_to_restart(self, limit: int) -> int:
+        """How many samples until the next voice completes its fade, at most `limit`."""
+        fade_inc = 1.0 / self.pitch_window_size
+        # The fades advance by repeated addition, so the last step is found the same way.
+        steps = np.full(min(limit, int((1.0 - max(self.pitch_fade_pos)) / fade_inc) + 2) + 1, fade_inc)
+        steps[0] = max(self.pitch_fade_pos)
+        done = np.add.accumulate(steps)[1:] >= 1.0
+        return int(np.argmax(done)) + 1 if done.any() else len(done)
+
+    def _pitch_restart_position(self, v: int) -> float:
+        """Where voice `v` starts its next grain: about half the line behind the newest sample.
+
+        Voices that read the wave at different points of its cycle cancel each other out and
+        put the rhythm of the grains in place of the pitch. So the grain starts, within
+        `PITCH_ALIGN_LOWEST_HZ`'s cycle around that point, where the audio is most like what
+        the voice that started last is about to read. A single voice carries on from itself.
+        """
+        size = self.pitch_buffer_size
+        others = [u for u in range(self.pitch_num_voices) if u != v]
+        last = min(others, key=self.pitch_fade_pos.__getitem__) if others else v
+        anchor = int(self.pitch_read_pos[last])
+        frac = self.pitch_read_pos[last] - anchor
+        middle = self.pitch_write_pos - 1 - size // 2
+        reach = min(int(self.sample_rate / PITCH_ALIGN_LOWEST_HZ / 2), PITCH_ALIGN_REACH_MAX)
+
+        def read(start: int, count: int) -> npt.NDArray[np.float64]:
+            return self.pitch_buffer[(start + np.arange(count)) % size].astype(np.float64)
+
+        wanted = read(anchor, PITCH_ALIGN_SAMPLES)
+        around = read(middle - reach, PITCH_ALIGN_SAMPLES + 2 * reach)
+        energy = np.concatenate(([0.0], np.cumsum(around * around)))
+        energy = np.maximum(energy[PITCH_ALIGN_SAMPLES:] - energy[:-PITCH_ALIGN_SAMPLES], 0.0)
+        likeness = np.correlate(around, wanted, "valid") / (np.sqrt(energy * np.dot(wanted, wanted)) + 1e-9)
+        # Of places that fit equally well, as in silence or a steady tone, take the middle one.
+        likeness -= 0.01 * np.abs(np.arange(-reach, reach + 1)) / reach
+        return float((middle - reach + int(np.argmax(likeness))) % size) + frac
 
     def _pitch_read(
         self,
@@ -523,57 +577,36 @@ class EffectsChain:
         return values
 
     def _pitch_voice_path(
-        self, v: int, n: int, write_start: int, shift_factor: float, fade_inc: float
+        self, v: int, n: int, shift_factor: float
     ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
         """Read position and fade phase of one voice for each of the next `n` samples.
 
         Both advance by repeated addition, which `np.add.accumulate` reproduces exactly.
-        The run is cut wherever the read position wraps or the fade completes a cycle.
+        The run is cut wherever the read position wraps.
         """
         size = self.pitch_buffer_size
+        steps = np.full(n + 1, 1.0 / self.pitch_window_size)
+        steps[0] = self.pitch_fade_pos[v]
+        fades = np.add.accumulate(steps)
         positions = np.empty(n, dtype=np.float64)
-        fades = np.empty(n, dtype=np.float64)
         read_pos = self.pitch_read_pos[v]
-        fade_pos = self.pitch_fade_pos[v]
 
         done = 0
         while done < n:
-            remaining = n - done
-            steps = np.empty(remaining + 1, dtype=np.float64)
+            steps = np.full(n - done + 1, shift_factor)
             steps[0] = read_pos
-            steps[1:] = shift_factor
-            run_positions = np.add.accumulate(steps)
-            steps[0] = fade_pos
-            steps[1:] = fade_inc
-            run_fades = np.add.accumulate(steps)
-
-            # Element k + 1 is the state after sample k. Find the first sample that
-            # ends with a wrap or a completed fade.
-            event = (run_positions[1:] >= size) | (run_positions[1:] < 0) | (run_fades[1:] >= 1.0)
-            count = int(np.argmax(event)) + 1 if event.any() else remaining
-
-            positions[done : done + count] = run_positions[:count]
-            fades[done : done + count] = run_fades[:count]
-            read_pos = float(run_positions[count])
-            fade_pos = float(run_fades[count])
-
-            # Wrap read position
+            run = np.add.accumulate(steps)
+            wrapped = run[1:] >= size
+            count = int(np.argmax(wrapped)) + 1 if wrapped.any() else n - done
+            positions[done : done + count] = run[:count]
+            read_pos = float(run[count])
             if read_pos >= size:
                 read_pos -= size
-            elif read_pos < 0:
-                read_pos += size
-
-            # Reset when fade cycle completes
-            if fade_pos >= 1.0:
-                fade_pos -= 1.0
-                write_pos = (write_start + done + count - 1) % size
-                read_pos = float((write_pos - size // 2) % size)
-
             done += count
 
         self.pitch_read_pos[v] = read_pos
-        self.pitch_fade_pos[v] = fade_pos
-        return positions, fades
+        self.pitch_fade_pos[v] = float(fades[n])
+        return positions, fades[:n]
 
     def apply_formant_shift(self, data: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
         """Move the formants, unless they are to stay where they are.

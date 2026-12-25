@@ -302,17 +302,13 @@ Versions below 1.0.0 are published as pre-releases. The workflow is `.github/wor
 | Audio format | 16-bit PCM |
 | Channels | Each route is mono. It can take one channel of a device or all of them mixed, and play on one channel or on all |
 | Filters | Second-order, from the Audio EQ Cookbook by Robert Bristow-Johnson. High-pass and low-pass are Butterworth |
-| Pitch shift | Delay line read by 1 to 8 crossfaded voices, 4 by default |
+| Pitch shift | Delay line read by 1 to 8 crossfaded voices, 4 by default. Each starts where its waveform lines up with the one before |
 | Formant shift | Spectral envelope from the cepstrum, moved frame by frame. Frames of 1024 samples at 48 kHz |
-| Processing time | About 1 ms per route and 1024-sample buffer with every effect on, which is 5 % of the time available |
+| Processing time | About 2 ms per route and 1024-sample buffer with every effect on, which is 8 % of the time available |
 
 ### Signal Flow
 
 Input → Expander → High-Pass → Low-Pass → Bass → Treble → De-esser → Compressor → Pitch → Formant → Delay → Gain → Soft Clip → Output
-
-### Known limitation of the pitch shifter
-
-The pitch shifter works on short grains of sound and does not know where the waveform repeats. On a voice that is rarely noticed, but it puts a pure tone on the nearest of a set of evenly spaced frequencies, not exactly where it was asked to. A tone of 220 Hz shifted up an octave comes out at 407 Hz, not 440. It also colours the sound slightly, which is why formants that are kept in place return close to the original, not exactly to it.
 
 ## Dependencies
 
