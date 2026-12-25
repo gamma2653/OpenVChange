@@ -467,6 +467,48 @@ class RoutePanel(QWidget):
         dynamics_tab = QWidget()
         dynamics_layout = QVBoxLayout(dynamics_tab)
 
+        # Noise reduction group
+        noise_group = QGroupBox("Noise Reduction")
+        noise_form = QFormLayout()
+
+        self.noise_checkbox = QCheckBox("Enable")
+        self.noise_checkbox.setToolTip(
+            "Turns down steady background noise, such as a fan or hiss, also while you speak. "
+            "It learns the noise by itself, best while you pause."
+        )
+        self.noise_checkbox.toggled.connect(self.on_noise_toggled)
+        noise_form.addRow("", self.noise_checkbox)
+
+        self.noise_amount_slider = QSlider(Qt.Orientation.Horizontal)
+        self.noise_amount_slider.setRange(0, 40)
+        self.noise_amount_slider.setValue(12)
+        self.noise_amount_slider.setEnabled(False)
+        self.noise_amount_slider.setToolTip(
+            "How far noise is turned down. More removes more of it, and makes what is left of it sound less natural."
+        )
+        self.noise_amount_slider.valueChanged.connect(self.on_noise_amount_changed)
+        self.noise_amount_label = QLabel("12 dB")
+        noise_amount_layout = QHBoxLayout()
+        noise_amount_layout.addWidget(self.noise_amount_slider)
+        noise_amount_layout.addWidget(self.noise_amount_label)
+        noise_form.addRow("Reduction:", noise_amount_layout)
+
+        self.noise_buffer_combo = QComboBox()
+        for ms in [10, 20, 40, 80]:
+            self.noise_buffer_combo.addItem(f"{ms} ms", ms)
+        self.noise_buffer_combo.setCurrentIndex(1)  # Default: 20 ms
+        self.noise_buffer_combo.setEnabled(False)
+        self.noise_buffer_combo.setToolTip(
+            "How much audio is looked at together. A longer buffer separates noise from the voice "
+            "better, but delays the sound by its length and can blur sudden sounds. Can be changed "
+            "while audio runs; the noise is then learned again."
+        )
+        self.noise_buffer_combo.currentIndexChanged.connect(self.on_noise_buffer_changed)
+        noise_form.addRow("Buffer Length:", self.noise_buffer_combo)
+
+        noise_group.setLayout(noise_form)
+        dynamics_layout.addWidget(noise_group)
+
         # Expander/Gate group
         expander_group = QGroupBox("Expander/Gate")
         expander_form = QFormLayout()
@@ -821,6 +863,18 @@ class RoutePanel(QWidget):
         self.lp_label.setText(f"{value} Hz")
         self.effects.set_high_cut(value)
 
+    def on_noise_toggled(self, checked):
+        self.noise_amount_slider.setEnabled(checked)
+        self.noise_buffer_combo.setEnabled(checked)
+        self.effects.set_noise_reduction_enabled(checked)
+
+    def on_noise_amount_changed(self, value):
+        self.noise_amount_label.setText(f"{value} dB")
+        self.effects.set_noise_reduction(value)
+
+    def on_noise_buffer_changed(self, index):
+        self.effects.set_noise_reduction_buffer(self.noise_buffer_combo.itemData(index))
+
     def on_expander_toggled(self, checked):
         self.expander_threshold_slider.setEnabled(checked)
         self.expander_ratio_slider.setEnabled(checked)
@@ -954,6 +1008,10 @@ class RoutePanel(QWidget):
             "high_pass_freq": self.hp_slider,
             "low_pass_enabled": self.lp_checkbox,
             "low_pass_freq": self.lp_slider,
+            # Noise reduction
+            "noise_reduction_enabled": self.noise_checkbox,
+            "noise_reduction_amount": self.noise_amount_slider,
+            "noise_reduction_buffer": self.noise_buffer_combo,
             # Expander
             "expander_enabled": self.expander_checkbox,
             "expander_threshold": self.expander_threshold_slider,

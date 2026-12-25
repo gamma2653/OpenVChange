@@ -36,7 +36,16 @@ def filters(chain: EffectsChain) -> None:
     chain.set_treble(3.0)
 
 
+def noise_reduction(buffer_ms: float):
+    def configure(chain: EffectsChain) -> None:
+        chain.set_noise_reduction_enabled(True)
+        chain.set_noise_reduction_buffer(buffer_ms)
+
+    return configure
+
+
 def everything(chain: EffectsChain) -> None:
+    noise_reduction(20.0)(chain)
     dynamics(chain)
     filters(chain)
     chain.set_pitch(4.0)
@@ -55,6 +64,8 @@ SCENARIOS = {
     "gain only": lambda chain: None,
     "delay": lambda chain: chain.set_delay(50.0),
     "filters and tone": filters,
+    "noise reduction, 10 ms": noise_reduction(10.0),
+    "noise reduction, 80 ms": noise_reduction(80.0),
     "expander, compressor, de-esser": dynamics,
     "pitch shift, 4 voices": lambda chain: chain.set_pitch(4.0),
     "pitch shift, 8 voices": eight_voices,

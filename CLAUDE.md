@@ -158,6 +158,17 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 - The terms of those sums grow as one over the pole magnitude, so long buffers are processed in pieces (`Biquad.piece`). `test_filter_does_not_overflow_on_a_long_buffer` guards this
 - Checked against theory (the Butterworth response from its definition) and against a plain loop in `tests/reference_dsp.py`
 
+**`openvchange/frames.py`** - Overlapping frames
+- `FrameProcessor`: cuts a stream into overlapping frames, passes the spectrum of each through a function, and adds the results together. `FormantShifter` and `NoiseReducer` are built on it. One frame of delay, and output that does not depend on the size of the buffers fed in. No Qt, no PyAudio
+
+**`openvchange/noise.py`** - Noise reduction
+- `NoiseReducer` keeps the noise power per frequency as its quietest (averaged) moment in the last `MEMORY_SECONDS`, times `bias()`, and applies a Wiener gain that never goes below the reduction setting. No Qt, no PyAudio
+- The user's buffer length is the frame length, and so the delay. It is no stream setting: it can change while audio runs. The setter only stores the number, and `EffectsChain.apply_noise_reduction()` makes a new reducer in the audio thread when the length differs
+- `bias()` was fitted to white noise and depends on how many frames are averaged and looked back over. Measure it again when the overlap, the window or the averaging changes. The averaging is capped at `AVERAGED_SECONDS_MAX`: any slower and long frames turned the voice itself down
+- Frames that touch digital silence are not learned from, or the silence would be taken for the noise
+- It is first in the chain, before the expander, which would otherwise hide the noise it learns from
+- Tests measure it on a synthetic voice in noise of known level (`tests/test_noise.py`)
+
 **`openvchange/formant.py`** - Formant shifting
 - `FormantShifter` moves the spectral envelope of each frame by a ratio and leaves the harmonics in place, so the pitch does not change. No Qt, no PyAudio
 - Works on overlapping frames of about 21 ms and adds one frame of delay. It is skipped, with no delay, while the formants are to stay where they are
@@ -237,20 +248,21 @@ The codebase is split by concern. The window, the audio stream, and the signal p
 
 Signal flow of a route (in order):
 1. Input capture → int16 to float32 normalization
-2. Expander/Gate (peak detector, gain smoothed in dB)
-3. High-Pass Filter (Butterworth, 20-500 Hz)
-4. Low-Pass Filter (Butterworth, 1000-20000 Hz)
-5. Bass Shelf Filter (250 Hz, slider ±128 dB)
-6. Treble Shelf Filter (4000 Hz, slider ±128 dB; left out, like the low-pass, unless 4 kHz is more than 100 Hz below half the sample rate, so at 8000 Hz)
-7. De-esser (split-band, 5-8 kHz)
-8. Compressor (follower in the dB domain)
-9. Pitch Shift (delay line with Hann-crossfaded voices, ±12 semitones)
-10. Formant Shift (spectral envelope warping, ±12 semitones)
-11. Delay (0-10 s)
-12. Gain (slider ±100 dB, smoothed)
-13. Soft clipping (tanh) → float32 to int16 output
+2. Noise reduction (Wiener filter on overlapping frames, buffer length 10-80 ms)
+3. Expander/Gate (peak detector, gain smoothed in dB)
+4. High-Pass Filter (Butterworth, 20-500 Hz)
+5. Low-Pass Filter (Butterworth, 1000-20000 Hz)
+6. Bass Shelf Filter (250 Hz, slider ±128 dB)
+7. Treble Shelf Filter (4000 Hz, slider ±128 dB; left out, like the low-pass, unless 4 kHz is more than 100 Hz below half the sample rate, so at 8000 Hz)
+8. De-esser (split-band, 5-8 kHz)
+9. Compressor (follower in the dB domain)
+10. Pitch Shift (delay line with Hann-crossfaded voices, ±12 semitones)
+11. Formant Shift (spectral envelope warping, ±12 semitones)
+12. Delay (0-10 s)
+13. Gain (slider ±100 dB, smoothed)
+14. Soft clipping (tanh) → float32 to int16 output
 
-With more than one stream, step 13 ends at the link of the route instead, and each output stream then sums the routes that end there, limits the sum if there is more than one, and converts to int16.
+With more than one stream, step 14 ends at the link of the route instead, and each output stream then sums the routes that end there, limits the sum if there is more than one, and converts to int16.
 
 The slider ranges are wider than is useful for most voices, and users have presets that rely on that. Do not narrow them.
 
