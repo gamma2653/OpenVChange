@@ -1,5 +1,25 @@
 # openvchange
 
+## 0.4.0
+
+### Minor Changes
+
+- Noise reduction, on the **Dynamics** tab of each route, turns down steady background noise such as a fan or hiss, also while you speak. It learns the noise by itself. **Reduction** sets how far noise is turned down, and **Buffer Length** (10, 20, 40 or 80 ms) how much audio it looks at together: longer separates noise from the voice better and adds that much delay. It is off by default and part of presets and scenes.
+
+- Virtual cables are now recognised on Windows, macOS and Linux (among them VB-Audio's Virtual Cable, Hi-Fi Cable, Voicemeeter and Matrix, Virtual Audio Cable, Voicemod, BlackHole, Soundflower, Loopback, and ALSA loopback). They are marked with a plug icon in the device lists, hovering over one says what that end of the cable is for, and the log names them. Each route has a **Volume**, beside **Mute**, that turns it down without touching its effects or its preset; it is faded so it does not click, works while audio runs, and is remembered between launches and saved in scenes. The README has a new section on sending applications through OpenVChange with virtual cables. Routes are now isolated from each other: a device that stops responding, or an error in the effects of a route, stops only the routes concerned while the others play on, and the app starts them again once the device can be opened (or with **Restart Route**). **Routes > Overview...** shows every route grouped by its input, with where it goes and whether it runs, waits for a device, is muted or turned down. When no virtual cable is found, or the cable a route was set to is gone, the route's tab and the overview say so and how to set one up on Windows, macOS or Linux.
+
+### Patch Changes
+
+- Moving the bass, treble, high-pass or low-pass slider while audio runs no longer clicks as long as the filter stays in use. Moving it to or from the position that switches the filter off (0 dB, or 20 Hz for the high-pass) can still make a small step in the sound. The output is now rounded to 16 bits instead of cut off, so a route with **Enable Effects** off passes its input on bit for bit, also when several routes run.
+
+- On macOS and Linux, a start refused because the devices have no sample rate in common now says to set them to the same rate in Audio MIDI Setup (macOS) or in the sound settings of the system, not in the Windows sound settings. On macOS, a second copy of the app now says to look for the first one in the Dock rather than on the taskbar.
+
+- Fix the pitch shifter: a voice now comes out at the pitch that is set. Low voices hardly moved before, and lost volume. Presets of your own that shift the pitch sound different and louder, so you may want to turn their pitch or gain down. The built-in ones are adjusted.
+
+- A preset file larger than 64 KB is now refused without being read whole: with Load Preset, in the list of your presets, and when one of your presets is chosen after its file has grown, which was read whole and applied before. At a sample rate of 8 kHz, which headsets use during calls, the treble control is left out: nothing lies above 4 kHz there, and moving it could have filled the output with noise.
+
+- **Add Route** now stops at 64 routes, the most that a scene or the saved settings can hold, so a scene saved with more routes can no longer turn out impossible to load. A settings file with more routes than that is reported and set aside, as other damaged files are. Closing the app no longer reports an error when the audio system fails to shut down.
+
 ## 0.3.0
 
 ### Minor Changes
