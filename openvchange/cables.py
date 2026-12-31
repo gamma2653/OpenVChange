@@ -34,8 +34,9 @@ KNOWN: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\bsoundflower\b", "Soundflower"),
         (r"\bloopback audio\b", "Loopback"),
         (r"\bbackground music\b", "Background Music"),
-        # Linux
-        (r"^loopback\b", "ALSA Loopback"),
+        # Linux. PortAudio names an ALSA device "<card>: <device> (hw:N,M)". The colon tells the
+        # card from the Loopback inputs of audio interfaces, which are no cables.
+        (r"^loopback: ", "ALSA Loopback"),
         (r"\bnull (output|sink)\b", "PulseAudio or PipeWire null sink"),
     )
 )

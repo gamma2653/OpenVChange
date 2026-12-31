@@ -57,6 +57,9 @@ def test_a_virtual_cable_is_recognised_by_its_name(name, product):
         "Stereo Mix (Realtek(R) Audio)",
         "Line In (Realtek(R) Audio)",
         "Headset (Matrix Gaming Headset)",
+        # What an audio interface plays, offered as an input: nothing can be played into it.
+        "Loopback (Focusrite USB Audio)",
+        "Loopback 1 + 2 (Focusrite USB Audio)",
         "MacBook Pro Speakers",
         "HDA Intel PCH: ALC892 Analog (hw:0,0)",
         "pulse",

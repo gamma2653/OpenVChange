@@ -4,7 +4,8 @@ import logging
 import math
 import sys
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
@@ -192,7 +193,8 @@ class AudioProcessor(QObject):
     plays their sum.
 
     A single route runs both devices as one stream, which keeps the delay as short as
-    PortAudio can make it. Anything more opens one stream per device, and each route
+    PortAudio can make it, where one stream can carry them: both opened with one channel,
+    and both of one host API. Anything else opens one stream per device, and each route
     reaches its output through a link (`routing.Link`) that adds up to two buffers of
     delay and absorbs the difference between the device clocks.
 
@@ -462,6 +464,8 @@ class AudioProcessor(QObject):
         # Muted: the effects have run, so unmuting picks up where the voice is, but none of
         # it goes out. The output meter shows the silence that does.
         if route.muted:
+            # The volume is followed meanwhile, or unmuting would begin at the one from before.
+            route.applied_volume = route.volume
             self.measure(route, len(data), input_peak, 0.0, 0.0)
             return np.zeros(len(data), dtype=np.float32)
         # The volume comes after the soft clipper, so it never pushes the route past full
@@ -673,7 +677,8 @@ class AudioProcessor(QObject):
                 route.dropouts = 0
                 route.applied_volume = route.volume  # the first buffer starts where the slider is
 
-            if len(self.routes) == 1 and {*inputs.values(), *outputs.values()} == {1}:
+            one_channel = {*inputs.values(), *outputs.values()} == {1}
+            if len(self.routes) == 1 and one_channel and self.shares_host_api(self.routes[0]):
                 (route,) = self.routes
                 self.open_stream(
                     self.duplex_callback(route),
@@ -686,8 +691,12 @@ class AudioProcessor(QObject):
             else:
                 self.open_streams(inputs, outputs)
             self.running = True
-            for stream in self.streams:
-                stream.start_stream()
+            if self.duplex:
+                self.streams[0].start_stream()
+            else:
+                for stream, devices in zip(self.streams, self.stream_devices):
+                    with naming(devices):
+                        stream.start_stream()
             logger.info("Audio started at %d Hz on %s", self.sample_rate, "; ".join(self.stream_devices))
         except AudioStartError:
             self.stop()
@@ -698,6 +707,11 @@ class AudioProcessor(QObject):
             self.stop()
             self._keep_dropouts(counted)
             raise AudioStartError(describe(e)) from e
+
+    def shares_host_api(self, route: Route) -> bool:
+        """Whether both devices of a route belong to one host API. PortAudio opens no stream across two."""
+        ends = (route.input_device, route.output_device)
+        return len({self.pa.get_device_info_by_index(device)["hostApi"] for device in ends}) == 1
 
     def _keep_dropouts(self, counted: list[int]) -> None:
         """Put back the dropout counts a start that failed had already set to zero."""
@@ -890,7 +904,7 @@ class AudioProcessor(QObject):
         except AudioStartError as e:  # check_reopen() has worded it for the status line
             return self.failed_open(opened, str(e))
         except Exception as e:  # PortAudio raises several unrelated types
-            names = f"{self.device_name(route.input_device)} and {self.device_name(route.output_device)}"
+            names = self.device_names(route.input_device, route.output_device)
             logger.exception("Could not open the stream of %s again", names)
             return self.failed_open(opened, f"{names}: {describe(e)}")
         return None
@@ -911,6 +925,10 @@ class AudioProcessor(QObject):
             return str(self.pa.get_device_info_by_index(device)["name"])
         except (OSError, ValueError, KeyError, IndexError):
             return f"device {device}"
+
+    def device_names(self, *devices: int | None) -> str:
+        """The devices of a stream for a message. One that is both its input and its output is named once."""
+        return " and ".join(dict.fromkeys(self.device_name(device) for device in devices if device is not None))
 
     def bring_up(self, routes: list[Route], afresh: Route | None = None) -> list[Route]:
         """Let these routes run again where both of their devices have a stream. Returns those that do.
@@ -944,7 +962,8 @@ class AudioProcessor(QObject):
         """Open a stream per device, with a link along each route.
 
         A device in use by several routes is opened with the largest of their buffer
-        sizes: a larger buffer is the safer choice for all of them.
+        sizes: a larger buffer is the safer choice for all of them. Raises AudioStartError
+        naming the device whose stream cannot be opened.
         """
         frames_in = {device: buffer_frames([r for r in self.routes if r.input_device == device]) for device in inputs}
         frames_out = {
@@ -956,9 +975,11 @@ class AudioProcessor(QObject):
 
         # Outputs first, so that nothing is captured before there is somewhere for it to go.
         for device, channels in outputs.items():
-            self.open_output(device, channels, frames_out[device])
+            with naming(self.device_name(device)):
+                self.open_output(device, channels, frames_out[device])
         for device, channels in inputs.items():
-            self.open_input(device, channels, frames_in[device])
+            with naming(self.device_name(device)):
+                self.open_input(device, channels, frames_in[device])
 
     def open_output(self, device: int, channels: int, frames: int) -> None:
         """Open the stream of an output device, for the routes that end there."""
@@ -982,11 +1003,7 @@ class AudioProcessor(QObject):
         input_device: int | None = None,
         output_device: int | None = None,
     ) -> None:
-        devices = " and ".join(
-            str(self.pa.get_device_info_by_index(device)["name"])
-            for device in (input_device, output_device)
-            if device is not None
-        )
+        devices = self.device_names(input_device, output_device)
         self.streams.append(
             self.pa.open(
                 format=pyaudio.paInt16,
@@ -1025,7 +1042,8 @@ class AudioProcessor(QObject):
                 lost.append(index)
         if not lost:
             return
-        names = " and ".join(self.stream_devices[index] for index in lost)
+        # The input and the output stream of one device carry the same name: it is said once.
+        names = " and ".join(dict.fromkeys(self.stream_devices[index] for index in lost))
         stopped = [
             route
             for route in self.routes
@@ -1054,6 +1072,16 @@ class AudioProcessor(QObject):
                 route.dropouts += route.link.gaps
             route.link = None
             route.down = False
+
+
+@contextmanager
+def naming(devices: str) -> Iterator[None]:
+    """Turn an error from opening or starting a stream into an AudioStartError that names its devices."""
+    try:
+        yield
+    except Exception as e:  # PortAudio raises several unrelated types
+        logger.exception("Could not start the audio stream of %s", devices)
+        raise AudioStartError(f"{devices}: {describe(e)}") from e
 
 
 def close_stream(stream: pyaudio.Stream) -> None:

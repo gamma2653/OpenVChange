@@ -158,6 +158,22 @@ def test_an_output_that_goes_away_stops_only_the_routes_that_end_there(qapp):
     assert rms(played[SPEAKERS][-8192:]) > 0.05
 
 
+def test_a_device_lost_on_both_of_its_streams_is_named_once(qapp, fake_pyaudio):
+    fake_pyaudio.devices = [
+        device("USB Interface", WASAPI, inputs=1, outputs=2),
+        device("Speakers", WASAPI, inputs=0, outputs=2),
+    ]
+    p = engine((0, 0), (0, 1))
+    p.start()
+    lost = watch_losses(p)
+    capturing(p, 0).started = False
+    playing(p, 0).started = False
+
+    p.check_streams()
+
+    assert lost == [("USB Interface", [0, 1])]
+
+
 def test_an_input_that_goes_away_stops_only_the_routes_that_start_there(qapp):
     p = engine((MIC_A, SPEAKERS), (MIC_B, SPEAKERS))
     p.start()
@@ -273,7 +289,27 @@ def test_a_stream_that_cannot_be_opened_closes_the_ones_that_were(monkeypatch):
 
     monkeypatch.setattr(p.pa, "open", open_all_but_the_cable)
 
-    with pytest.raises(AudioStartError, match="^Device unavailable$"):
+    with pytest.raises(AudioStartError, match="^Cable: Device unavailable$"):
+        p.start()
+
+    assert not p.running
+    assert p.streams == []
+    assert all(s.closed for s in p.pa.streams)
+
+
+def test_a_stream_that_opens_but_will_not_start_is_named(monkeypatch):
+    p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
+    really_open = p.pa.open
+
+    def open_a_cable_that_will_not_start(**kwargs):
+        stream = really_open(**kwargs)
+        if kwargs["output_device_index"] == CABLE:
+            stream.start_error = OSError("Unanticipated host error", -9999)
+        return stream
+
+    monkeypatch.setattr(p.pa, "open", open_a_cable_that_will_not_start)
+
+    with pytest.raises(AudioStartError, match="^Cable: Unanticipated host error$"):
         p.start()
 
     assert not p.running

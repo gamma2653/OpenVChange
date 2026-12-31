@@ -111,6 +111,43 @@ def test_a_stereo_device_at_an_unusual_rate_still_gets_one_full_duplex_stream():
     assert stream.kwargs["rate"] == 192000
 
 
+MME_SPEAKERS = 1
+
+
+def test_a_route_between_two_host_apis_gets_a_stream_per_device():
+    # PortAudio refuses one stream for both, so each has its own, with a link between them.
+    p = AudioProcessor()
+    p.routes[0].input_device = MIC
+    p.routes[0].output_device = MME_SPEAKERS
+    p.routes[0].effects_enabled = False
+
+    p.start()
+
+    speakers, microphone = p.streams
+    assert speakers.started and microphone.started
+    assert speakers.kwargs["output_device_index"] == MME_SPEAKERS and not speakers.kwargs["input"]
+    assert microphone.kwargs["input_device_index"] == MIC and not microphone.kwargs["output"]
+    pcm = to_pcm(sine(300.0, 0.5, seconds=0.1))
+    for start in (0, 1024):
+        microphone.feed(pcm[start : start + 1024].tobytes())
+    assert speakers.pull(1024) == pcm[:1024].tobytes()
+
+
+def test_a_route_between_two_host_apis_can_be_restarted():
+    p = AudioProcessor()
+    p.routes[0].input_device = MIC
+    p.routes[0].output_device = MME_SPEAKERS
+    p.start()
+    before = list(p.streams)
+
+    assert p.restart_route(p.routes[0]) == []
+
+    assert all(stream.closed for stream in before)
+    assert len(p.streams) == 2
+    assert all(stream.started for stream in p.streams)
+    assert not p.routes[0].down
+
+
 def test_devices_with_no_rate_in_common_are_refused_with_the_rate_of_each():
     FakePyAudio.devices = [
         device("Mic", WASAPI, inputs=1, outputs=0, rates=(88200,)),
@@ -486,6 +523,20 @@ def test_a_stream_that_stops_by_itself_is_reported_once_with_its_devices(qapp):
     assert lost == [DEVICES]
     assert errors == []  # not a processing error: the window waits for the device
     assert p.failed
+
+
+def test_a_device_that_is_both_ends_of_a_route_is_named_once(qapp):
+    FakePyAudio.devices = [device("USB Interface", WASAPI, inputs=1, outputs=2)]
+    p = AudioProcessor()
+    p.routes[0].input_device = p.routes[0].output_device = 0
+    p.start()
+    lost = []
+    p.stream_lost.connect(lambda devices, routes: lost.append(devices))
+    p.streams[0].started = False
+
+    p.check_streams()
+
+    assert lost == ["USB Interface"]
 
 
 def test_a_lost_stream_leaves_everything_silent(qapp):
