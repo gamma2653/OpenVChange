@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+import unicodedata
 
 import pytest
 from PySide6.QtGui import QTextDocument
@@ -249,6 +250,21 @@ def test_rename_to_the_same_name_changes_nothing(tmp_path):
     path = write(tmp_path, "Mine.json", MINE)
     assert presets.rename(path, "Mine") == path
     assert files(tmp_path) == ["Mine.json"]
+
+
+def test_a_name_is_one_name_however_its_accent_is_stored(tmp_path):
+    # macOS takes both for one file, so saving under one would replace the other unasked.
+    typed, stored = unicodedata.normalize("NFC", "Café"), unicodedata.normalize("NFD", "Café")
+    write(tmp_path, f"{stored}.json", {"gain": 1})
+    mine = write(tmp_path, "Mine.json", MINE)
+
+    assert typed != stored
+    assert presets.library_file(tmp_path, typed) is not None
+    with pytest.raises(PresetError, match="there is already a preset named"):
+        presets.rename(mine, typed)
+    presets.save_to_library(tmp_path, typed, {"gain": 2})
+
+    assert len(files(tmp_path)) == 2
 
 
 def test_rename_never_replaces_another_preset(tmp_path):

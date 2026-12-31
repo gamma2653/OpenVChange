@@ -28,6 +28,8 @@ from openvchange.presets import (
     check,
     decode,
     describe,
+    is_regular_file,
+    name_key,
     reason,
     write_through,
 )
@@ -266,18 +268,18 @@ def listing(folder: str | Path) -> tuple[list[Entry], list[str]]:
     skipped: list[str] = []
     named: set[str] = set()
     # In the order matching() gives them, so the one listed is the one a save replaces.
-    for path in sorted(paths, key=lambda path: (path.stem.strip().casefold(), path.stem)):
-        if not path.is_file():
+    for path in sorted(paths, key=lambda path: (name_key(path.stem), path.stem)):
+        if not is_regular_file(path):
             continue
         try:
             name = scene_name(path.stem)
         except SceneError as e:
             skipped.append(f"{path.name}: {e}")
             continue
-        if name.casefold() in named:
+        if name_key(name) in named:
             skipped.append(f'{path.name}: another file has the scene name "{name}"')
             continue
-        named.add(name.casefold())
+        named.add(name_key(name))
         entries.append(Entry(name, path))
     return entries, skipped
 
@@ -288,13 +290,13 @@ def matching(folder: str | Path, name: str) -> list[Path]:
     A folder that does not exist holds none. Raises SceneError if it cannot be read.
     """
     folder = Path(folder)
-    wanted = name.casefold()
+    wanted = name_key(name)
     try:
         return sorted(
             (
                 path
                 for path in folder.iterdir()
-                if path.suffix.lower() == SUFFIX and path.stem.strip().casefold() == wanted
+                if path.suffix.lower() == SUFFIX and name_key(path.stem) == wanted
             ),
             key=lambda path: path.stem,
         )
@@ -311,7 +313,7 @@ def scene_file(folder: str | Path, name: str) -> Path | None:
     """
     found = matching(folder, name)
     for path in found:
-        if path.is_file():
+        if is_regular_file(path):
             return path
     if found:
         raise SceneError(f'the scenes folder holds a folder named "{found[0].name}"')
@@ -340,7 +342,7 @@ def rename(path: str | Path, name: str) -> Path:
     """
     path = Path(path)
     others = [other for other in matching(path.parent, name) if other.name != path.name]
-    taken = [other for other in others if other.is_file()]
+    taken = [other for other in others if is_regular_file(other)]
     if taken:
         raise SceneError(f'there is already a scene named "{taken[0].stem.strip()}"')
     if others:

@@ -1,6 +1,8 @@
 """The routes overview, and what the window says when there is no virtual cable or a route's cable is gone."""
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QTextDocument
 
 from openvchange import cables
 from openvchange.__main__ import RECONNECT_ATTEMPTS, MainWindow
@@ -205,6 +207,35 @@ def test_the_overview_stays_where_it_was_scrolled_as_it_keeps_up(qapp, window):
 
     assert tree.currentItem().text(0) == "Discord"
     assert bar.value() == bottom
+
+
+def test_a_route_name_that_looks_like_markup_is_shown_as_written(window):
+    name = "A<b>B</b>"
+    window.rename_route(0, name)
+    window.show_overview()
+    window.on_start()
+    window.audio_processor.pa.get_device_info_by_index(3)["unavailable"] = True  # the speakers
+
+    window.restart_route(0)
+
+    item = window.overview.tree.topLevelItem(0).child(0)
+    assert item.text(2) == f'waiting for its devices (route "{name}" could not be restarted)'
+    # Read the tooltip as Qt reads it: as rich text.
+    shown = QTextDocument()
+    shown.setHtml(item.toolTip(2))
+    assert shown.toPlainText() == item.text(2)
+
+
+def test_the_notes_that_name_routes_and_devices_are_plain_text(window):
+    window.rename_route(0, "A<b>B</b>")
+    window.route.output.device.setCurrentIndex(1)
+    FakePyAudio.devices = without_cables()
+    window.on_refresh_devices()
+    window.show_overview()
+
+    assert 'route "A<b>B</b>"' in note(window)
+    assert window.overview.note.textFormat() == Qt.TextFormat.PlainText
+    assert window.route.cable_hint.textFormat() == Qt.TextFormat.PlainText
 
 
 def test_double_clicking_a_route_shows_its_tab(window):

@@ -61,6 +61,15 @@ def test_device_names_in_any_language_are_kept_as_written(tmp_path):
     assert "Mikrofon (Ünïcödé)" in path.read_text(encoding="utf-8")
 
 
+def test_a_name_utf8_cannot_write_is_escaped_not_lost(tmp_path):
+    # How Python reads a byte of a Linux file name that is not text.
+    path = logs.start(tmp_path / "openvchange.log")
+
+    logging.getLogger("openvchange.test").info("Scene loaded: Show%s", chr(0xDCFF))
+
+    assert r"Scene loaded: Show\udcff" in path.read_text(encoding="utf-8")
+
+
 def test_starting_again_writes_one_file(tmp_path):
     logs.start(tmp_path / "first.log")
     path = logs.start(tmp_path / "second.log")

@@ -324,17 +324,25 @@ class MainWindow(QMainWindow):
         return panel
 
     def add_route(self):
-        """Add a route like the one shown, to an output no route uses yet, and show it."""
+        """Add a route like the one shown, to an output no route uses yet, and show it.
+
+        While the input list of the route shown has another device in place of the chosen
+        one (`stand_ins`), the new route waits for the chosen one too.
+        """
         model = self.route
         panel = self.add_route_panel(self.audio_processor.add_route())
         panel.apply_preset(model.get_preset())
         panel.input.restore(model.input.identity(), model.input.channel.currentData())
+        chosen = self.stand_ins.get(model.input)
+        if chosen is not None and chosen[3] == model.input.identity():
+            self.stand_ins[panel.input] = chosen
         taken = {other.output.identity() for other in self.routes if other is not panel}
         for index in range(panel.output.device.count()):
             if panel.output.device.itemData(index, DEVICE_IDENTITY_ROLE) not in taken:
                 panel.output.device.setCurrentIndex(index)
                 break
         self.tabs.setCurrentWidget(panel)
+        self.update_route_views()
 
     def remove_route(self, index):
         """Remove a route, unless it is the last one."""
@@ -651,10 +659,24 @@ class MainWindow(QMainWindow):
         return self.populate_devices()
 
     def on_show_all_toggled(self, checked):
-        """Change the device filter, and say so if a selected device is no longer listed."""
+        """Change the device filter, and say so if a selected device is no longer listed.
+
+        A chosen device that is away (`stand_ins`) stays the choice when the filter hides
+        the one shown in its place, and is selected again if the filter hid it as well.
+        """
+        away = {picker: chosen for picker, chosen in self.stand_ins.items() if chosen[3] == picker.identity()}
         lost = self.set_show_all_devices(checked)
+        back = []
+        for index, side, picker in self.device_pickers():
+            if picker in away:
+                del self.stand_ins[picker]
+                back += self.put_back(index, side, picker, away[picker])
+        if away:
+            self.update_route_views()
         if lost:
-            self.status_label.setText(f"Status: Fewer devices are listed now ({'; '.join(lost)})")
+            self.status_label.setText(f"Status: Fewer devices are listed now ({'; '.join(lost + back)})")
+        elif back:
+            self.status_label.setText(f"Status: More devices are listed now ({'; '.join(back)})")
 
     def on_refresh_devices(self):
         """Look for devices that were plugged in or removed since the lists were built."""
@@ -741,6 +763,22 @@ class MainWindow(QMainWindow):
             for side, picker in (("input", panel.input), ("output", panel.output)):
                 yield index, side, picker
 
+    def put_back(self, index, side, picker, chosen):
+        """Select a chosen device that went away again, if it is listed. Returns a note if it is, or none.
+
+        `chosen` is its entry of `stand_ins`, already taken out. A device that is still away
+        is remembered again, with what the list shows in its place now.
+        """
+        of_route = f" of {self.route_label(index)}" if len(self.routes) > 1 else ""
+        if picker.restore(chosen[0], chosen[1]):
+            return [f'the {side} device{of_route}, "{chosen[2]}", is back and selected again']
+        if picker.identity() == chosen[0]:
+            # Back, but without the channel that was picked: the list shows All.
+            return [f'the {side} device{of_route}, "{chosen[2]}", is back without channel {chosen[1] + 1}']
+        # Still away. What stands in for it may have changed too.
+        self.stand_ins[picker] = (*chosen[:3], picker.identity())
+        return []
+
     def relist_devices(self):
         """Look for devices again and fill the lists. Returns notes for the status line.
 
@@ -759,7 +797,6 @@ class MainWindow(QMainWindow):
         problem = self.look_for_devices()
         self.log_devices()
         notes = self.populate_devices()
-        several = len(self.routes) > 1
         for index, side, picker in self.device_pickers():
             identity, channel, name = shown[picker]
             chosen = self.stand_ins.pop(picker, None)
@@ -769,15 +806,7 @@ class MainWindow(QMainWindow):
                 if identity is not None and picker.identity() != identity:
                     self.stand_ins[picker] = (identity, channel, name, picker.identity())
                 continue
-            of_route = f" of {self.route_label(index)}" if several else ""
-            if picker.restore(chosen[0], chosen[1]):
-                notes.append(f'the {side} device{of_route}, "{chosen[2]}", is back and selected again')
-            elif picker.identity() == chosen[0]:
-                # Back, but without the channel that was picked: the list shows All.
-                notes.append(f'the {side} device{of_route}, "{chosen[2]}", is back without channel {chosen[1] + 1}')
-            else:
-                # Still away. What stands in for it may have changed too.
-                self.stand_ins[picker] = (*chosen[:3], picker.identity())
+            notes += self.put_back(index, side, picker, chosen)
         self.update_route_views()
         return problem + notes
 
@@ -1003,17 +1032,29 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(self, title, question) == QMessageBox.StandardButton.Yes
 
     def on_save_preset(self):
-        """Save the settings of the route shown to a JSON file."""
+        """Save the settings of the route shown to a JSON file.
+
+        Not every system's dialog adds the extension, and Load Preset lists only files that
+        have it. Added here, it gives a name the dialog did not ask about, so a file of that
+        name is only replaced once the user has said so.
+        """
         path, _ = QFileDialog.getSaveFileName(self, "Save Preset", self.preset_folder, "JSON Files (*.json)")
         if not path:
             return
-        self.preset_folder = str(Path(path).parent)
+        path = Path(path)
+        self.preset_folder = str(path.parent)
+        saved = "Status: Preset saved"
+        if path.suffix.lower() != presets.SUFFIX:
+            path = path.with_name(path.name + presets.SUFFIX)
+            saved += f" as {path.name}"
+            if os.path.exists(path) and not self.confirm("Replace File", f'Replace the file "{path.name}"?'):
+                return
         try:
             presets.save(path, self.route.get_preset())
         except presets.PresetError as e:
             self.status_label.setText(f"Status: Could not save preset: {e}")
             return
-        self.status_label.setText("Status: Preset saved")
+        self.status_label.setText(saved)
 
     def on_load_preset(self):
         """Load settings from a JSON file into the route shown."""
@@ -1245,10 +1286,14 @@ class MainWindow(QMainWindow):
         """Pass new levels from the engine to the route they belong to.
 
         Levels come from the audio threads through the event queue, so some arrive after
-        Stop has shown silence. They are dropped: nothing would ever let the meters fall.
+        Stop has shown silence, or after a route went down while the others play on. They
+        are dropped: nothing would ever let the meters fall.
         """
-        if self.audio_processor.running and levels.route < len(self.routes):
-            self.routes[levels.route].update_levels(levels)
+        if not self.audio_processor.running or levels.route >= len(self.routes):
+            return
+        panel = self.routes[levels.route]
+        if not panel.route.down:
+            panel.update_levels(levels)
 
     def missing_device(self, index):
         """Why a route cannot start for want of a device.

@@ -80,6 +80,18 @@ def test_file_with_a_byte_order_mark_loads(tmp_path):
     assert settings.load(path) == {"preset": {"gain": 2}}
 
 
+def test_a_file_too_large_to_be_settings_is_damaged(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    content = json.dumps({"preset": {"gain": 2}})
+    path.write_text(content)
+    monkeypatch.setattr(settings, "LARGEST_FILE", len(content))
+    assert settings.load(path) == {"preset": {"gain": 2}}
+
+    monkeypatch.setattr(settings, "LARGEST_FILE", len(content) - 1)
+    with pytest.raises(DamagedSettings, match="^the file is too large to be a settings file$"):
+        settings.load(path)
+
+
 def test_failed_save_keeps_the_previous_settings(tmp_path, monkeypatch):
     path = tmp_path / "settings.json"
     settings.save(path, {"preset": {"gain": 1}})
@@ -150,6 +162,15 @@ def test_default_path_on_macos_is_under_application_support(monkeypatch, tmp_pat
     on(monkeypatch, "darwin")
     home_is(monkeypatch, tmp_path)
     assert settings.default_path() == tmp_path / "Library" / "Application Support" / "OpenVChange" / "settings.json"
+
+
+def test_default_path_on_linux_ignores_a_relative_xdg_folder(monkeypatch, tmp_path):
+    # It would put the settings under whatever folder the app was started from.
+    monkeypatch.undo()
+    on(monkeypatch, "linux")
+    home_is(monkeypatch, tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", "config")
+    assert settings.default_path() == tmp_path / ".config" / "OpenVChange" / "settings.json"
 
 
 def test_default_path_on_linux_follows_xdg(monkeypatch, tmp_path):
@@ -393,6 +414,21 @@ def test_unusable_settings_are_reported_and_defaults_are_used(qapp, settings_pat
     # Closing saved the defaults, and did not write over the file that could not be used.
     assert (settings_path.parent / "settings.json.bad").read_text() == content
     assert json.loads(settings_path.read_text())["preset"]["gain"] == 0
+
+
+def test_a_settings_file_that_is_too_large_is_set_aside(qapp, settings_path, monkeypatch):
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({"preset": {"gain": 5}, "padding": "x" * 200}))
+    monkeypatch.setattr(settings, "LARGEST_FILE", 100)
+
+    w = MainWindow()
+
+    assert w.status_label.text() == (
+        "Status: Your saved settings could not be restored: the file is too large to be a settings file. "
+        "It was kept as settings.json.bad"
+    )
+    assert w.route.gain_slider.value() == 0
+    w.close()
 
 
 def test_a_settings_file_that_cannot_be_read_is_left_where_it_is(qapp, settings_path):

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from openvchange import cables
 from openvchange.route_panel import cable_icon
+from openvchange.widgets import as_tooltip
 
 # Where the row of a route keeps the position of its route, in the order of the tabs.
 ROUTE_INDEX_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -93,6 +94,7 @@ class RoutesOverview(QDialog):
         # What the user should know about the devices: none could be listed, no virtual
         # cable is there, or the cable of a route is gone. Hidden while there is nothing.
         self.note = QLabel()
+        self.note.setTextFormat(Qt.TextFormat.PlainText)  # it names routes and devices: never markup
         self.note.setWordWrap(True)
         self.note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.note.hide()
@@ -128,7 +130,7 @@ class RoutesOverview(QDialog):
                 item.setData(0, ROUTE_INDEX_ROLE, row.index)
                 item.setData(0, ROUTE_KEY_ROLE, row.key)
                 item.setToolTip(0, "Double-click to show the tab of this route")
-                item.setToolTip(2, states)
+                item.setToolTip(2, as_tooltip(states))  # a state can name a route or a device
                 top.addChild(item)
                 self.mark(item, 1, row.output, lists_inputs=False)
                 if row.key == chosen:
