@@ -662,17 +662,18 @@ class MainWindow(QMainWindow):
         """Change the device filter, and say so if a selected device is no longer listed.
 
         A chosen device that is away (`stand_ins`) stays the choice when the filter hides
-        the one shown in its place, and is selected again if the filter hid it as well.
+        the one shown in its place, and is selected again if the filter hid it as well. One
+        the user has picked another device for since is forgotten, as in relist_devices():
+        the filter may bring its list back to what stood in for it.
         """
-        away = {picker: chosen for picker, chosen in self.stand_ins.items() if chosen[3] == picker.identity()}
+        shown = {picker: picker.identity() for _, _, picker in self.device_pickers()}
         lost = self.set_show_all_devices(checked)
         back = []
         for index, side, picker in self.device_pickers():
-            if picker in away:
-                del self.stand_ins[picker]
-                back += self.put_back(index, side, picker, away[picker])
-        if away:
-            self.update_route_views()
+            chosen = self.stand_ins.pop(picker, None)
+            if chosen is not None and chosen[3] == shown[picker]:
+                back += self.put_back(index, side, picker, chosen)
+        self.update_route_views()
         if lost:
             self.status_label.setText(f"Status: Fewer devices are listed now ({'; '.join(lost + back)})")
         elif back:

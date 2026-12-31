@@ -251,9 +251,9 @@ def listing(folder: str | Path) -> tuple[list[Entry], list[str]]:
     """The scenes in the folder, in order of name, and a note for each file left out.
 
     A folder that does not exist holds no scenes. A file is left out, with a note, if its
-    name cannot be a scene's or another file listed before it has the same name (names that
-    differ only in the case of their letters or in surrounding spaces are one name). The
-    files are not read here: a scene is checked when it is loaded. Nothing raises.
+    name cannot be a scene's or another file listed before it has the same name
+    (presets.name_key() says which names are one). The files are not read here: a scene is
+    checked when it is loaded. Nothing raises.
     """
     folder = Path(folder)
     try:

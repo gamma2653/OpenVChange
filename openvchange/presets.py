@@ -301,8 +301,8 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
     reads no further), is not a preset, holds a value of the
     wrong type or nothing this version knows, holds only session settings (master switch,
     buffer size, pitch voices), which never show it as in use, has a name a preset cannot
-    have, or has the name of a file listed before it (names that differ only in the case
-    of their letters or in surrounding spaces are one name). Nothing in the folder raises.
+    have, or has the name of a file listed before it (name_key() says which names are
+    one). Nothing in the folder raises.
     Values out of range are brought into range here without a note; the note is given
     when the preset is chosen and its file is read again.
     """
@@ -322,7 +322,7 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
     # is the one a save under that name replaces.
     for path in sorted(paths, key=lambda path: (name_key(path.stem), path.stem)):
         try:
-            if not path.is_file():
+            if not is_regular_file(path):
                 continue
             name = library_name(path.stem)
             if name_key(name) in named:
@@ -336,15 +336,12 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
         except PresetError as e:
             skipped.append(f"{path.name}: {e}")
             continue
-        except OSError as e:
-            skipped.append(f"{path.name}: the file could not be read ({reason(e)})")
-            continue
         entries.append(Entry(name, path, values))
     return entries, skipped
 
 
 def library_files(folder: str | Path, name: str) -> list[Path]:
-    """The files of the library that hold a preset of this name, whatever the case of its letters.
+    """The files of the library that hold a preset of this name, as name_key() compares names.
 
     A folder that does not exist holds none. Raises PresetError if the folder cannot be
     read: such a file may then be there, and it must not be replaced without asking.

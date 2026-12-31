@@ -1185,6 +1185,25 @@ def test_a_chosen_device_the_filter_hid_when_it_came_back_is_selected_once_shown
     )
 
 
+def test_the_filter_does_not_bring_back_a_device_the_user_replaced(window):
+    line_in = device("Line In", MME, inputs=2, outputs=0)
+    window.route.show_all_devices_checkbox.setChecked(True)
+    assert window.route.input.select("MME: Microphone (MME)")
+    FakePyAudio.devices = [*without("Microphone (MME)"), line_in]
+    window.on_devices_changed()
+    assert window.route.input.device.currentText() == "Microphone (USB Audio) [Windows WASAPI]"
+    assert window.route.input.select("MME: Line In")  # the user picks another in its place
+
+    # The filter hides that one, and the list is back on what stood in for the first.
+    window.route.show_all_devices_checkbox.setChecked(False)
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+    FakePyAudio.devices = [*DEFAULT_DEVICES, line_in]
+    window.on_devices_changed()
+    window.route.show_all_devices_checkbox.setChecked(True)
+
+    assert window.route.input.device.currentText() == "Microphone (USB Audio) [Windows WASAPI]"
+
+
 def test_refresh_selects_a_removed_device_again_once_it_is_back(window):
     window.route.output.device.setCurrentIndex(1)
     FakePyAudio.devices = without(CABLE)

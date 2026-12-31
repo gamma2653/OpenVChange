@@ -1,6 +1,7 @@
 """Your own presets: a folder of preset files, listed after the built-in presets."""
 
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -134,6 +135,26 @@ def test_a_second_file_with_the_same_name_is_left_out(tmp_path):
     assert presets.save_to_library(tmp_path, "dup", {"gain": 3}) == tmp_path / " Dup.json"
     assert presets.load(tmp_path / " Dup.json") == {"gain": 3}
     assert presets.load(tmp_path / "Dup.json") == {"gain": 2}
+
+
+def test_a_file_the_system_will_not_describe_is_not_passed_over(tmp_path, monkeypatch):
+    # Path.is_file() raises for it or says False, depending on the version of Python.
+    locked = write(tmp_path, "Locked.json", {"gain": 1})
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if str(path) == str(locked):
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    entries, skipped = presets.library(tmp_path, FIELDS)
+    found = presets.library_file(tmp_path, "locked")
+    monkeypatch.undo()
+
+    assert [entry.name for entry in entries] == ["Locked"]
+    assert skipped == []
+    assert found == locked
 
 
 def test_a_folder_that_is_a_file_is_reported(tmp_path):
