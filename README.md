@@ -207,7 +207,7 @@ Every buffer of audio takes its own length to collect, which is 21 ms at the def
 
 The **Buffer Length** of the noise reduction is how much audio it looks at together, and has nothing to do with the buffer size under **Advanced Settings**. A longer one removes more of the noise that lies between the tones of a voice, but adds more delay and can blur sudden sounds. It can be changed while audio runs; the noise is then learned again, which takes a moment.
 
-A single route runs both of its devices as one stream. More routes run each device on its own, and since no two devices keep exactly the same time, the audio waits in a queue between them. That adds one to two buffers of delay, or about 20 ms if the buffers are shorter than 10 ms. For the shortest delay with several outputs, lower the buffer size.
+A single route runs both of its devices as one stream, as long as both belong to the same audio system (WASAPI or MME, say), no single channel is picked, and neither device insists on being opened with all of its channels. Otherwise, and with more routes, each device runs on its own, and since no two devices keep exactly the same time, the audio waits in a queue between them. That adds one to two buffers of delay, or about 20 ms if the buffers are shorter than 10 ms. For the shortest delay with several outputs, lower the buffer size.
 
 ### Where settings are kept
 

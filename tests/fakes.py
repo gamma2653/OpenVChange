@@ -191,6 +191,10 @@ class FakePyAudio:
                 self.check_channels(self._devices[index], side, kwargs["channels"])
             except ValueError as e:
                 raise OSError(*reversed(e.args)) from e
+        ends = [kwargs.get("input_device_index"), kwargs.get("output_device_index")]
+        if len({self._devices[index]["hostApi"] for index in ends if index is not None}) > 1:
+            # PortAudio opens no stream between devices of two host APIs.
+            raise OSError(-9993, "Illegal combination of I/O devices")
         error = type(self).open_error
         if error is not None:
             raise error

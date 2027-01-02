@@ -170,6 +170,25 @@ def test_a_change_of_volume_is_spread_over_one_buffer(qapp, devices):
     assert stream.feed(steady) == bytes(2 * BLOCK)
 
 
+def test_a_route_turned_down_while_muted_is_unmuted_at_its_new_volume(qapp, devices):
+    p = engine((MIC_A, SPEAKERS))
+    route = p.routes[0]
+    route.effects_enabled = False
+    p.start()
+    (stream,) = p.streams
+    steady = to_pcm(np.full(BLOCK, 0.5)).tobytes()
+    assert stream.feed(steady) == steady
+
+    route.muted = True
+    route.volume = 0.25
+    assert stream.feed(steady) == bytes(2 * BLOCK)
+    route.muted = False
+    heard = from_pcm(np.frombuffer(stream.feed(steady), dtype=np.int16))
+
+    # Not from the old volume down: nothing louder than the new one is let out.
+    assert np.allclose(heard, 0.125, atol=2 / 32768)
+
+
 def test_turning_one_route_down_leaves_the_others_as_they_were(qapp, devices):
     p = engine((MIC_A, SPEAKERS), (MIC_A, CABLE))
     for route in p.routes:
