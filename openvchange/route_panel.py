@@ -247,6 +247,7 @@ class RoutePanel(QWidget):
         # No virtual cable is listed, or the cable this route was set to is gone: what to do.
         # The window says what (show_cable_hint()); hidden while there is nothing to say.
         self.cable_hint = QLabel()
+        self.cable_hint.setTextFormat(Qt.TextFormat.PlainText)  # it names devices: never markup
         self.cable_hint.setWordWrap(True)
         self.cable_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.cable_hint.hide()

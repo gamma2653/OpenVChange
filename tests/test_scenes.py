@@ -2,6 +2,7 @@
 
 import json
 import os
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -268,6 +269,47 @@ def test_a_rename_never_replaces_another_scene(tmp_path):
     assert files(tmp_path) == ["Second.json", "Third.json"]
 
 
+# The same name with its accent as part of the letter, as it is typed, and as a character of
+# its own, as macOS may store it. macOS takes both for one file.
+TYPED = unicodedata.normalize("NFC", "Café")
+STORED = unicodedata.normalize("NFD", "Café")
+
+
+def test_a_name_is_found_however_its_accent_is_stored(tmp_path):
+    write(tmp_path, f"{STORED}.json", {})
+    other = scenes.save(tmp_path, "Other", two_routes())
+
+    assert TYPED != STORED
+    assert scenes.scene_file(tmp_path, TYPED) is not None
+    with pytest.raises(SceneError, match="^there is already a scene named"):
+        scenes.rename(other, TYPED)
+    scenes.save(tmp_path, TYPED, two_routes())
+
+    assert len(files(tmp_path)) == 2  # replaced in its own file, not saved beside it
+
+
+def test_a_file_the_system_will_not_describe_is_listed_and_counts_as_there(tmp_path, monkeypatch):
+    locked = write(tmp_path, "Locked.json", {})
+    other = write(tmp_path, "Other.json", {})
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if str(path) == str(locked):
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    entries, skipped = scenes.listing(tmp_path)
+    found = scenes.scene_file(tmp_path, "locked")
+    with pytest.raises(SceneError, match='^there is already a scene named "Locked"$'):
+        scenes.rename(other, "Locked")
+    monkeypatch.undo()
+
+    assert [entry.name for entry in entries] == ["Locked", "Other"]
+    assert skipped == []
+    assert found == locked
+
+
 def test_deleting_a_scene_removes_its_file_and_a_gone_one_is_no_error(tmp_path):
     path = scenes.save(tmp_path, "Stream", two_routes())
     scenes.remove(path)
@@ -463,6 +505,18 @@ def test_saving_offers_the_last_name_and_asks_before_replacing(window, monkeypat
     saved = json.loads((folder / "Stream.json").read_text(encoding="utf-8"))
     assert saved["routes"][0]["preset"]["gain"] == 6
     assert window.status_label.text() == "Status: Scene saved: Stream"
+
+
+def test_saving_asks_before_replacing_a_scene_whose_accent_is_stored_differently(window, monkeypatch, folder):
+    path = write(folder, f"{STORED}.json", "the scene that was there")
+    type_name(monkeypatch, TYPED)
+    asked = reply(monkeypatch, yes=False)
+
+    window.on_save_scene()
+
+    assert len(asked) == 1
+    assert path.read_text(encoding="utf-8") == "the scene that was there"
+    assert len(files(folder)) == 1
 
 
 def test_a_name_a_scene_cannot_have_is_refused(window, monkeypatch, settings_path):

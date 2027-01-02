@@ -8,7 +8,7 @@ import pytest
 
 from openvchange import settings
 from openvchange.__main__ import RECONNECT_ATTEMPTS, MainWindow
-from openvchange.audio import AudioProcessor, AudioStartError
+from openvchange.audio import AudioProcessor, AudioStartError, Levels
 from openvchange.settings import DamagedSettings
 from tests.fakes import WASAPI, FakeStream, device
 from tests.helpers import from_pcm, rms, sine, to_pcm
@@ -606,6 +606,24 @@ def test_a_device_that_stops_responding_stops_only_the_routes_on_it(window):
     assert window.resume_timer.isActive() and not window.reconnect_timer.isActive()
     assert window.stop_button.isEnabled() and not window.start_button.isEnabled()
     assert not window.routes[1].output.device.isEnabled()
+
+
+def test_levels_that_arrive_after_a_route_stopped_are_not_shown(window):
+    # The audio threads queue their levels, so some reach the window after the route went down.
+    two_routes_running(window)
+    lose_the_cable(window)
+
+    for route in (0, 1):
+        window.audio_processor.levels_changed.emit(
+            Levels(input_db=-5.0, output_db=-1.0, input_clipped=True, output_clipped=True, seconds=0.03, route=route)
+        )
+
+    playing_on, waiting = window.routes
+    assert playing_on.input_meter.level_db == pytest.approx(-5.0)
+    for meter in (waiting.input_meter, waiting.output_meter):
+        assert meter.level_db == meter.FLOOR_DB
+        assert not meter.clipped
+    assert waiting.input_level_label.text() == "< -60 dB"
 
 
 def test_a_waiting_route_starts_again_once_its_device_opens(window):

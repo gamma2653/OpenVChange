@@ -43,6 +43,16 @@ class ShortcutEdit(QKeySequenceEdit):
         self.editingFinished.emit()
 
 
+def as_tooltip(text: str) -> str:
+    """Text for a tooltip that shows it as typed.
+
+    Unlike a label, a tooltip has no text format: Qt guesses, and takes text such as a
+    route named A<b>B</b> for markup. Escaped and marked as rich text, it is always shown
+    as written.
+    """
+    return f"<qt>{html.escape(text)}</qt>"
+
+
 class StatusLine(QLabel):
     """The status line: plain text, with all of it in the tooltip for a message that does not fit.
 
@@ -61,10 +71,7 @@ class StatusLine(QLabel):
         if text and text != self.text():
             logger.info("%s", text)
         super().setText(text)
-        # Unlike a label, a tooltip has no text format: Qt guesses, and takes text such as a
-        # route named A<b>B</b> for markup. Escaped and marked as rich text, it is always
-        # shown as typed.
-        self.setToolTip(f"<qt>{html.escape(text)}</qt>")
+        self.setToolTip(as_tooltip(text))
 
 
 class PresetList(QComboBox):

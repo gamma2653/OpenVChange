@@ -618,6 +618,40 @@ def test_preset_loaded_while_running_says_nothing_if_stream_settings_are_unchang
     assert status == "Status: Preset loaded"
 
 
+@pytest.mark.parametrize("typed", ["voice", "v1.2"])
+def test_a_preset_saved_without_the_extension_gets_it(window, tmp_path, monkeypatch, typed):
+    # Qt's own dialog, on Linux, gives the name as typed. Load Preset lists only *.json.
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(folder / typed), ""))
+
+    window.on_save_preset()
+
+    assert [path.name for path in folder.iterdir()] == [f"{typed}.json"]
+    assert json.loads((folder / f"{typed}.json").read_text()) == window.route.get_preset()
+    assert window.status_label.text() == f"Status: Preset saved as {typed}.json"
+
+
+def test_the_extension_never_leads_to_a_file_being_replaced_unasked(window, tmp_path, monkeypatch):
+    # The dialog asked about "voice", which is not there, and not about "voice.json", which is.
+    path = tmp_path / "voice.json"
+    path.write_text("the preset that was there")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "voice"), ""))
+    asked = []
+    monkeypatch.setattr(window, "confirm", lambda title, question: asked.append(question) or False)
+
+    window.on_save_preset()
+
+    assert asked == ['Replace the file "voice.json"?']
+    assert path.read_text() == "the preset that was there"
+    assert window.status_label.text() == "Status: Stopped"
+
+    monkeypatch.setattr(window, "confirm", lambda title, question: True)
+    window.on_save_preset()
+
+    assert json.loads(path.read_text()) == window.route.get_preset()
+
+
 def test_cancelling_a_preset_dialog_changes_nothing(window, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
@@ -1115,6 +1149,59 @@ def test_a_device_chosen_since_is_kept_when_the_removed_one_is_back(window):
 
     assert output.currentText() == "Headset Earphone"
     assert window.status_label.text() == f'Status: Devices changed (plugged in: "{CABLE}")'
+
+
+def test_hiding_what_replaced_a_device_does_not_forget_the_device(window):
+    window.route.show_all_devices_checkbox.setChecked(True)
+    assert window.route.input.select("Windows WASAPI: Microphone (USB Audio)")
+    FakePyAudio.devices = [*without("Microphone (USB Audio)"), HEADSET]
+    window.on_devices_changed()
+    assert window.route.input.device.currentText() == "Microphone (MME) [MME]"
+
+    # The filter hides the stand-in, so the list shows a third device, which nobody picked.
+    window.route.show_all_devices_checkbox.setChecked(False)
+    assert window.route.input.device.currentText() == "Headset Microphone"
+    FakePyAudio.devices = [*DEFAULT_DEVICES, HEADSET]
+    window.on_devices_changed()
+
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+
+
+def test_a_chosen_device_the_filter_hid_when_it_came_back_is_selected_once_shown(window):
+    window.route.show_all_devices_checkbox.setChecked(True)
+    window.route.input.device.setCurrentIndex(0)
+    FakePyAudio.devices = without("Microphone (MME)")
+    window.on_devices_changed()
+    window.route.show_all_devices_checkbox.setChecked(False)
+    FakePyAudio.devices = list(DEFAULT_DEVICES)
+    window.on_devices_changed()  # back, but the filter hides it
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+
+    window.route.show_all_devices_checkbox.setChecked(True)
+
+    assert window.route.input.device.currentText() == "Microphone (MME) [MME]"
+    assert window.status_label.text() == (
+        'Status: More devices are listed now (the input device, "Microphone (MME) [MME]", is back and selected again)'
+    )
+
+
+def test_the_filter_does_not_bring_back_a_device_the_user_replaced(window):
+    line_in = device("Line In", MME, inputs=2, outputs=0)
+    window.route.show_all_devices_checkbox.setChecked(True)
+    assert window.route.input.select("MME: Microphone (MME)")
+    FakePyAudio.devices = [*without("Microphone (MME)"), line_in]
+    window.on_devices_changed()
+    assert window.route.input.device.currentText() == "Microphone (USB Audio) [Windows WASAPI]"
+    assert window.route.input.select("MME: Line In")  # the user picks another in its place
+
+    # The filter hides that one, and the list is back on what stood in for the first.
+    window.route.show_all_devices_checkbox.setChecked(False)
+    assert window.route.input.device.currentText() == "Microphone (USB Audio)"
+    FakePyAudio.devices = [*DEFAULT_DEVICES, line_in]
+    window.on_devices_changed()
+    window.route.show_all_devices_checkbox.setChecked(True)
+
+    assert window.route.input.device.currentText() == "Microphone (USB Audio) [Windows WASAPI]"
 
 
 def test_refresh_selects_a_removed_device_again_once_it_is_back(window):

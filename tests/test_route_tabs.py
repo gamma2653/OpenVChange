@@ -99,6 +99,23 @@ def test_a_new_route_takes_the_same_input_to_an_output_not_in_use(window):
     assert window.routes[1].input.channel.currentText() == "Ch 2"
 
 
+def test_a_new_route_waits_for_a_chosen_input_that_is_away_too(window, fake_pyaudio):
+    window.route.input.device.setCurrentIndex(1)  # Line In
+    window.route.input.channel.setCurrentIndex(2)
+    every = fake_pyaudio.devices
+    fake_pyaudio.devices = [d for d in every if d["name"] != "Line In"]
+    window.on_refresh_devices()
+
+    window.add_route_button.click()
+    assert wiring(window) == [("Microphone", "Speakers"), ("Microphone", "Cable")]
+    fake_pyaudio.devices = every
+    window.on_refresh_devices()
+
+    # Nobody chose the microphone for the new route: it only stood in for Line In.
+    assert wiring(window) == [("Line In", "Speakers"), ("Line In", "Cable")]
+    assert [panel.input.channel.currentText() for panel in window.routes] == ["Ch 2", "Ch 2"]
+
+
 def test_closing_a_tab_removes_its_route_and_renumbers_the_rest(window):
     for _ in range(2):
         window.add_route_button.click()

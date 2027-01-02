@@ -17,6 +17,9 @@ APP_NAME = "OpenVChange"
 FILE_NAME = "settings.json"
 # What a settings file that could not be used is renamed to, beside it.
 DAMAGED_SUFFIX = ".bad"
+# With every route in use the file is well under 200 KB. One far larger is not settings, and
+# is not read whole.
+LARGEST_FILE = 1024 * 1024
 # More routes than anyone wires by hand. A file with more is damaged: it must not open
 # thousands of tabs. Scenes hold no more either, and Add Route stops here, so whatever the
 # window saves loads again.
@@ -40,7 +43,11 @@ def default_path() -> Path:
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
-        base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+        base = os.environ.get("XDG_CONFIG_HOME") or ""
+        if not os.path.isabs(base):
+            # Unset, or relative, which the XDG specification says to ignore: the settings
+            # would depend on the folder the app was started from.
+            base = Path.home() / ".config"
     return Path(base) / APP_NAME / FILE_NAME
 
 
@@ -48,15 +55,17 @@ def load(path: str | Path) -> dict:
     """Read the settings. A missing file is not an error: it gives no settings.
 
     Raises SettingsError if the file exists but cannot be read, and DamagedSettings if
-    what it holds cannot be used.
+    what it holds cannot be used, or it is larger than LARGEST_FILE.
     """
-    path = Path(path)
     try:
-        raw = path.read_bytes()
+        with open(path, "rb") as file:
+            raw = file.read(LARGEST_FILE + 1)
     except FileNotFoundError:
         return {}
     except OSError as e:
         raise SettingsError(f"the file could not be read ({reason(e)})") from e
+    if len(raw) > LARGEST_FILE:
+        raise DamagedSettings("the file is too large to be a settings file")
 
     try:
         # As a preset file: UTF-8 with or without a byte-order mark, or UTF-16 with one.

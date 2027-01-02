@@ -14,6 +14,8 @@ from __future__ import annotations
 import codecs
 import json
 import os
+import stat
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -267,6 +269,30 @@ def library_name(text: str) -> str:
     return name
 
 
+def name_key(name: str) -> str:
+    """What two names have in common when they are one name, for presets and for scenes.
+
+    The case of the letters and surrounding spaces do not count, nor does how an accented
+    letter is stored: as one character, or as the letter and its accent. macOS takes both
+    for the same file, so a name typed one way would replace a file named the other way.
+    """
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name.strip()).casefold())
+
+
+def is_regular_file(path: Path) -> bool:
+    """Whether there is a file at a path, and not a folder. Never raises OSError.
+
+    One the system refuses to say anything about (no permission) counts as a file: it is
+    there, so it must not be replaced without asking, and reading it gives the reason.
+    """
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
 def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry], list[str]]:
     """The presets in the library folder, in order of name, and a note for each file left out.
 
@@ -275,8 +301,8 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
     reads no further), is not a preset, holds a value of the
     wrong type or nothing this version knows, holds only session settings (master switch,
     buffer size, pitch voices), which never show it as in use, has a name a preset cannot
-    have, or has the name of a file listed before it (names that differ only in the case
-    of their letters or in surrounding spaces are one name). Nothing in the folder raises.
+    have, or has the name of a file listed before it (name_key() says which names are
+    one). Nothing in the folder raises.
     Values out of range are brought into range here without a note; the note is given
     when the preset is chosen and its file is read again.
     """
@@ -294,14 +320,14 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
     named: set[str] = set()
     # Files of one name in the order library_files() gives them, so that the one listed
     # is the one a save under that name replaces.
-    for path in sorted(paths, key=lambda path: (path.stem.strip().casefold(), path.stem)):
+    for path in sorted(paths, key=lambda path: (name_key(path.stem), path.stem)):
         try:
-            if not path.is_file():
+            if not is_regular_file(path):
                 continue
             name = library_name(path.stem)
-            if name.casefold() in named:
+            if name_key(name) in named:
                 raise PresetError(f'another file has the preset name "{name}"')
-            named.add(name.casefold())
+            named.add(name_key(name))
             values, _ = check(load(path), fields)
             if not values:
                 raise PresetError("the file holds no setting this version knows")
@@ -310,28 +336,25 @@ def library(folder: str | Path, fields: Mapping[str, Field]) -> tuple[list[Entry
         except PresetError as e:
             skipped.append(f"{path.name}: {e}")
             continue
-        except OSError as e:
-            skipped.append(f"{path.name}: the file could not be read ({reason(e)})")
-            continue
         entries.append(Entry(name, path, values))
     return entries, skipped
 
 
 def library_files(folder: str | Path, name: str) -> list[Path]:
-    """The files of the library that hold a preset of this name, whatever the case of its letters.
+    """The files of the library that hold a preset of this name, as name_key() compares names.
 
     A folder that does not exist holds none. Raises PresetError if the folder cannot be
     read: such a file may then be there, and it must not be replaced without asking.
     """
     folder = Path(folder)
-    wanted = name.casefold()
+    wanted = name_key(name)
     try:
         # In the order library() lists them: the first is the one in the list.
         return sorted(
             (
                 path
                 for path in folder.iterdir()
-                if path.suffix.lower() == SUFFIX and path.stem.strip().casefold() == wanted
+                if path.suffix.lower() == SUFFIX and name_key(path.stem) == wanted
             ),
             key=lambda path: path.stem,
         )
@@ -351,7 +374,7 @@ def library_file(folder: str | Path, name: str) -> Path | None:
     found = library_files(folder, name)
     for path in found:
         # library() lists the first file of a name and passes over folders.
-        if path.is_file():
+        if is_regular_file(path):
             return path
     if found:
         raise PresetError(f'the presets folder holds a folder named "{found[0].name}"')
@@ -381,7 +404,7 @@ def rename(path: str | Path, name: str) -> Path:
     """
     path = Path(path)
     others = [other for other in library_files(path.parent, name) if other.name != path.name]
-    taken = [other for other in others if other.is_file()]
+    taken = [other for other in others if is_regular_file(other)]
     if taken:
         raise PresetError(f'there is already a preset named "{taken[0].stem.strip()}"')
     if others:

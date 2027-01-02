@@ -51,7 +51,11 @@ class LogFile(logging.handlers.RotatingFileHandler):
     """
 
     def __init__(self, path: str | Path, max_bytes: int = MAX_BYTES, backups: int = BACKUPS) -> None:
-        super().__init__(path, maxBytes=max_bytes, backupCount=backups, encoding="utf-8")
+        # A file name on Linux can hold bytes that are not text, which UTF-8 cannot write.
+        # They are escaped, or the message that names the file would be lost.
+        super().__init__(
+            path, maxBytes=max_bytes, backupCount=backups, encoding="utf-8", errors="backslashreplace"
+        )
         # After a rename failed: the size of the file at which to try again.
         self.retry_at = 0
 

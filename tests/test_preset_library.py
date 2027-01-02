@@ -1,8 +1,10 @@
 """Your own presets: a folder of preset files, listed after the built-in presets."""
 
 import json
+import os
 import re
 import sys
+import unicodedata
 
 import pytest
 from PySide6.QtGui import QTextDocument
@@ -135,6 +137,26 @@ def test_a_second_file_with_the_same_name_is_left_out(tmp_path):
     assert presets.load(tmp_path / "Dup.json") == {"gain": 2}
 
 
+def test_a_file_the_system_will_not_describe_is_not_passed_over(tmp_path, monkeypatch):
+    # Path.is_file() raises for it or says False, depending on the version of Python.
+    locked = write(tmp_path, "Locked.json", {"gain": 1})
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if str(path) == str(locked):
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    entries, skipped = presets.library(tmp_path, FIELDS)
+    found = presets.library_file(tmp_path, "locked")
+    monkeypatch.undo()
+
+    assert [entry.name for entry in entries] == ["Locked"]
+    assert skipped == []
+    assert found == locked
+
+
 def test_a_folder_that_is_a_file_is_reported(tmp_path):
     write(tmp_path, "Presets", "not a folder")
     entries, skipped = presets.library(tmp_path / "Presets", FIELDS)
@@ -249,6 +271,21 @@ def test_rename_to_the_same_name_changes_nothing(tmp_path):
     path = write(tmp_path, "Mine.json", MINE)
     assert presets.rename(path, "Mine") == path
     assert files(tmp_path) == ["Mine.json"]
+
+
+def test_a_name_is_one_name_however_its_accent_is_stored(tmp_path):
+    # macOS takes both for one file, so saving under one would replace the other unasked.
+    typed, stored = unicodedata.normalize("NFC", "Café"), unicodedata.normalize("NFD", "Café")
+    write(tmp_path, f"{stored}.json", {"gain": 1})
+    mine = write(tmp_path, "Mine.json", MINE)
+
+    assert typed != stored
+    assert presets.library_file(tmp_path, typed) is not None
+    with pytest.raises(PresetError, match="there is already a preset named"):
+        presets.rename(mine, typed)
+    presets.save_to_library(tmp_path, typed, {"gain": 2})
+
+    assert len(files(tmp_path)) == 2
 
 
 def test_rename_never_replaces_another_preset(tmp_path):
